@@ -1,10 +1,52 @@
-import type { ContentDraftInput } from './content';
+import type { ContentDraftInput, NicheId, PersonalTalentId, PlatformId, ProductionScope, SupplyTier } from './content';
 
-export type EditGridSize = 2 | 3 | 4 | 5;
+/**
+ * Sprint 1 supported 2..5; Sprint 2A expands Block-Edit to 4..7 (keeps 2 | 3 for Sprint 1 save migration).
+ */
+export type EditGridSize = 2 | 3 | 4 | 5 | 6 | 7;
+
+export type Sprint2EditGridSize = 4 | 5 | 6 | 7;
 
 export type BlockRotation = 0 | 90 | 180 | 270;
 
 export type EditBlockCategory = 'scene' | 'effect' | 'music' | 'booking';
+
+/** Physical filming context / location in Sprint 2A */
+export type FilmingContext =
+  | 'pc_desk'
+  | 'studio_tripod'
+  | 'kitchen'
+  | 'sofa'
+  | 'outdoor_trip';
+
+/** Functional role of a video source block on the Block-Edit board (drives Adjacency bonuses) */
+export type SourceRole =
+  | 'hook'
+  | 'aroll'
+  | 'broll'
+  | 'audio'
+  | 'outdoor'
+  | 'drama'
+  | 'booking';
+
+/** Canonical polyomino shape identifiers, including large 5-6 cell Sprint 2A shapes */
+export type PolyominoShapeId =
+  | 'dot_1x1'
+  | 'bar_1x2'
+  | 'bar_1x3'
+  | 'l_3'
+  | 'square_2x2'
+  | 't_4'
+  | 'z_4'
+  | 'l_4'
+  /** Large 5-6 cell Sprint 2A shapes */
+  | 'u_5'       // Chữ U (5 ô)
+  | 'w_5'       // Chữ W (5 ô)
+  | 'z_5'       // Chữ Z bậc thang (5 ô)
+  | 'plus_5'    // Dấu + (5 ô)
+  | 'c_6'       // Chữ C khoét ruột (6 ô)
+  | 't_long_5'  // Chữ T dài (5 ô)
+  | 'f_5';      // Chữ F lệch (5 ô)
 
 export interface GridCoordinate {
   readonly row: number;
@@ -18,6 +60,48 @@ export interface GridCoordinate {
  */
 export type BlockShape = ReadonlyArray<GridCoordinate>;
 
+export interface PolyominoShapeTemplate {
+  readonly id: PolyominoShapeId;
+  readonly name: string;
+  readonly cellCount: number;
+  readonly shape: BlockShape;
+  readonly defaultLockedRotation?: boolean;
+}
+
+/** Raw filmed footage stored in the creator's hard drive (`sourceLibrary`, max 10-12 slots) */
+export interface VideoSource {
+  readonly id: string;
+  readonly label?: string;
+  readonly context: FilmingContext;
+  readonly niche: NicheId;
+  readonly role: SourceRole;
+  /** 0..100 capture quality from filming session */
+  readonly quality: number;
+  /** True if captured via "Quay luôn làm hậu trường" (filmAsDrama) during an incident */
+  readonly isDrama: boolean;
+  readonly createdMonth: number;
+  readonly createdDay?: number;
+  readonly shapeId: PolyominoShapeId;
+  readonly lockedRotation?: boolean;
+}
+
+export interface FilmSourceInput {
+  readonly context: FilmingContext;
+  readonly niche: NicheId;
+  readonly role: SourceRole;
+  readonly supplyTier: SupplyTier;
+}
+
+export interface EditFromSourcesInput {
+  readonly platform: PlatformId;
+  readonly primaryNiche: NicheId;
+  readonly secondaryNiche?: NicheId;
+  readonly talentId: PersonalTalentId;
+  readonly scope: ProductionScope;
+  readonly sourceIds: ReadonlyArray<string>;
+  readonly bookingOfferId?: string;
+}
+
 export interface EditBlock {
   readonly id: string;
   readonly label: string;
@@ -28,6 +112,14 @@ export interface EditBlock {
   /** Optional hint shown to casual players (e.g. "Hợp TikTok", "Giữ tiền Booking") */
   readonly hint?: string;
   readonly bookingOfferId?: string;
+  /** Sprint 2A: links block back to a stored VideoSource */
+  readonly sourceId?: string;
+  /** Sprint 2A: functional role used by Adjacency scoring */
+  readonly role?: SourceRole;
+  /** Sprint 2A: canonical polyomino identifier */
+  readonly shapeId?: PolyominoShapeId;
+  /** Sprint 2A: when true, player cannot rotate this block 90° */
+  readonly lockedRotation?: boolean;
 }
 
 export interface FixedEditBlockTemplate {
@@ -38,6 +130,9 @@ export interface FixedEditBlockTemplate {
   readonly baseScore: number;
   readonly minEditingSkill: number;
   readonly hint: string;
+  readonly role?: SourceRole;
+  readonly shapeId?: PolyominoShapeId;
+  readonly lockedRotation?: boolean;
 }
 
 export interface PlacedEditBlock {
@@ -53,6 +148,26 @@ export interface EditGridState {
   readonly placed: ReadonlyArray<PlacedEditBlock>;
 }
 
+export type AdjacencyRuleId =
+  | 'hook_aroll_synergy'
+  | 'aroll_broll_synergy'
+  | 'audio_aroll_synergy'
+  | 'drama_hook_viral'
+  | 'outdoor_broll_cinematic'
+  | 'booking_hook_penalty'
+  | 'booking_aroll_safe'
+  | 'same_role_clutter_penalty';
+
+export interface AdjacencyBonusLog {
+  readonly ruleId: AdjacencyRuleId;
+  readonly blockAId: string;
+  readonly blockBId: string;
+  readonly label: string;
+  readonly scoreDelta: number;
+  readonly viralBonus?: number;
+  readonly isPenalty?: boolean;
+}
+
 export interface EditGridScoreBreakdown {
   readonly baseBlockScore: number;
   readonly completedRows: number;
@@ -65,6 +180,10 @@ export interface EditGridScoreBreakdown {
   readonly fullGridBonusMultiplier: number;
   readonly totalEditScore: number;
   readonly bookingPlaced: boolean;
+  /** Sprint 2A: net score delta from orthogonal block adjacency rules */
+  readonly adjacencyScoreDelta?: number;
+  /** Sprint 2A: human-readable log of every triggered adjacency bonus/penalty */
+  readonly adjacencyLogs?: ReadonlyArray<AdjacencyBonusLog>;
 }
 
 export type FilmingMiniGameKind = 'timing_bar' | 'studio_incident';
@@ -88,12 +207,30 @@ export interface StudioIncidentOption {
   readonly scoreBonus: number;
   readonly energyDelta: number;
   readonly stressDelta: number;
+  /** Sprint 2A: "Quay luôn làm hậu trường" — saves a Drama VideoSource to sourceLibrary */
+  readonly filmAsDrama?: boolean;
 }
 
 export interface StudioIncidentChallenge {
   readonly kind: 'studio_incident';
   readonly title: string;
   readonly prompt: string;
+  readonly options: ReadonlyArray<StudioIncidentOption>;
+  /** Sprint 2A: optional context/niche filters on legacy StudioIncidentChallenge */
+  readonly allowedContexts?: ReadonlyArray<FilmingContext>;
+  readonly allowedNiches?: ReadonlyArray<NicheId>;
+}
+
+/**
+ * Sprint 2A context-strict filming incident definition.
+ * Every incident MUST declare `allowedContexts` so kitchen incidents never fire at pc_desk, etc.
+ */
+export interface FilmingIncident {
+  readonly id: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly allowedContexts: ReadonlyArray<FilmingContext>;
+  readonly allowedNiches?: ReadonlyArray<NicheId>;
   readonly options: ReadonlyArray<StudioIncidentOption>;
 }
 
@@ -114,4 +251,8 @@ export interface ActiveProductionSession {
   readonly filmingScore: number | null;
   /** Initialized once filming phase completes */
   readonly editGrid: EditGridState | null;
+  /** Sprint 2A: context used if this session was launched from a location */
+  readonly filmingContext?: FilmingContext;
+  /** Sprint 2A: IDs of VideoSources consumed when editing from sourceLibrary */
+  readonly consumedSourceIds?: ReadonlyArray<string>;
 }

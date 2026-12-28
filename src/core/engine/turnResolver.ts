@@ -968,6 +968,17 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       return handleResolveEvent(state, action.payload.choiceId);
     case 'END_MONTH':
       return handleEndMonth(state);
+    case 'FILM_SOURCE':
+    case 'DELETE_SOURCE':
+    case 'START_EDIT_FROM_SOURCES':
+    case 'BUY_MEAL':
+    case 'EAT_MEAL':
+    case 'SLEEP_NEXT_DAY':
+      return failResult(
+        state,
+        'NOT_IMPLEMENTED',
+        `Hành động Sprint 2A "${action.type}" đang chờ [GAMEPLAY] triển khai.`,
+      );
     case 'RETIRE_RUN': {
       if (state.currentMonth < DEFAULT_GAME_CONFIG.minRetireMonth) {
         return failResult(

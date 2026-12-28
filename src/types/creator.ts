@@ -22,6 +22,9 @@ export type RelationshipId = 'family' | 'friends' | 'partner_collab';
 
 export type RelationshipMap = Record<RelationshipId, number>;
 
+/** Mapping of MealItem.id -> owned quantity in fridge/pantry (Sprint 2A). */
+export type FoodInventory = Readonly<Record<string, number>>;
+
 export interface BackgroundDefinition {
   readonly id: StartingBackgroundId;
   readonly name: string;
@@ -29,8 +32,10 @@ export interface BackgroundDefinition {
   readonly startingCashDelta: number;
   readonly monthlySalary: number;
   readonly monthlyUpkeepDelta: number;
-  /** AP reserved each month while in this status before quitting/graduating */
+  /** AP reserved each month while in this status before quitting/graduating (Sprint 1 legacy) */
   readonly reservedApPerMonth: number;
+  /** Daily stamina reserved for study/day job in Sprint 2A */
+  readonly reservedStaminaPerDay?: number;
   readonly monthlyStressDelta: number;
   readonly courseCostMultiplier: number;
   /** Month when students automatically graduate (undefined for non-students) */
@@ -38,8 +43,12 @@ export interface BackgroundDefinition {
 }
 
 export interface CreatorVitals {
-  /** 0..100 */
+  /** 0..100 (Sprint 1 energy; mirrors stamina in Sprint 2A for backward compatibility) */
   readonly energy: number;
+  /** 0..100 (Sprint 2A primary daily action resource replacing fixed AP) */
+  readonly stamina?: number;
+  /** 0..100 (Sprint 2A Độ No — drops each day/action; restored by eating MealItem) */
+  readonly hunger?: number;
   /** 0..100; <= 0 triggers health_collapse */
   readonly health: number;
   /** 0..100; >= 100 triggers burnout */
@@ -88,6 +97,8 @@ export interface CreatorState {
   readonly relationships: RelationshipMap;
   /** Optional last month each relationship was interacted with (for neglect decay tracking) */
   readonly lastSocialMonth?: RelationshipMap;
+  /** Owned meals/food items in pantry (Sprint 2A) */
+  readonly foodInventory?: FoodInventory;
   readonly skills: CreatorSkills;
   readonly equipment: EquipmentLoadout;
   readonly environmentTier: EnvironmentTier;

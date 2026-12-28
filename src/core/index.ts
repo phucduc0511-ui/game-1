@@ -82,18 +82,67 @@ export function getCatalog(): GameCatalog {
   return GAME_CATALOG;
 }
 
-export function formatCareerDate(month: number): {
+export function formatCareerDate(
+  month: number,
+  day?: number,
+): {
   readonly year: number;
   readonly monthOfYear: number;
+  readonly dayOfMonth?: number;
   readonly label: string;
 } {
   const safeMonth = Math.max(1, Math.floor(month));
   const year = Math.floor((safeMonth - 1) / 12) + 1;
   const monthOfYear = ((safeMonth - 1) % 12) + 1;
+  if (typeof day === 'number' && Number.isFinite(day)) {
+    const dayOfMonth = Math.max(1, Math.min(28, Math.floor(day)));
+    return {
+      year,
+      monthOfYear,
+      dayOfMonth,
+      label: `Năm ${year} · Tháng ${monthOfYear} · Ngày ${dayOfMonth}`,
+    };
+  }
   return {
     year,
     monthOfYear,
     label: `Năm ${year} · Tháng ${monthOfYear}`,
+  };
+}
+
+/**
+ * Safely migrates a Sprint 1 saved `RunState` (schemaVersion undefined/1) to Sprint 2A defaults
+ * without losing player progress, RNG state, or channel metrics.
+ */
+export function migrateRunState(raw: unknown): RunState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<RunState>;
+  if (typeof candidate.currentMonth !== 'number' || !candidate.creator) {
+    return null;
+  }
+  const creator = candidate.creator;
+  const stamina =
+    typeof creator.vitals.stamina === 'number' ? creator.vitals.stamina : creator.vitals.energy;
+  const hunger = typeof creator.vitals.hunger === 'number' ? creator.vitals.hunger : 80;
+  const currentDay =
+    typeof candidate.currentDay === 'number' && candidate.currentDay >= 1
+      ? Math.min(28, Math.floor(candidate.currentDay))
+      : 1;
+
+  return {
+    ...(candidate as RunState),
+    schemaVersion: 2,
+    currentDay,
+    sourceLibrary: Array.isArray(candidate.sourceLibrary) ? candidate.sourceLibrary : [],
+    creator: {
+      ...creator,
+      vitals: {
+        ...creator.vitals,
+        stamina,
+        hunger,
+      },
+      foodInventory: creator.foodInventory ?? {},
+    },
   };
 }
 
@@ -137,4 +186,5 @@ export const gameEngine: GameEngineApi = {
   scoreEditGrid,
   formatCareerDate,
   getRecommendedNiches,
+  migrateRunState,
 };

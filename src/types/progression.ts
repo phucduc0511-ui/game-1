@@ -2,6 +2,18 @@ import type { EnvironmentTier, EquipmentSlot, EquipmentTier, RelationshipId, Ski
 
 export type RestOptionId = 'basic_rest' | 'wellness_day';
 
+/** Sprint 2A: purchasable food/meal item that restores hunger (Độ No) and stamina */
+export interface MealItem {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly cost: number;
+  readonly hungerRestore: number;
+  readonly staminaRestore: number;
+  readonly healthDelta: number;
+  readonly stressDelta: number;
+}
+
 export interface CourseDefinition {
   readonly id: string;
   readonly name: string;

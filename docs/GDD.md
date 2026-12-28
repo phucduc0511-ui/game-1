@@ -168,18 +168,41 @@ Xuất hiện vào mỗi **đầu Năm mới** và các **Cột mốc lớn** (B
 
 ---
 
-## 7. Roadmap Mở Rộng Sau Sprint 1 (Sprint 2 → Sprint 3)
+## 7. Đại tu Lõi Gameplay — Sprint 2A (Không làm 3D; 3D thuộc Sprint 2B)
 
-Kiến trúc `src/types/` và `src/core/` được thiết kế mở sẵn để các sprint sau cắm thêm tính năng mà không phá vỡ code Sprint 1:
+Sprint 2A nâng cấp chiều sâu Life Sim & Block-Edit từ nền tảng Sprint 1 (tương thích ngược hoàn toàn với Save Sprint 1 qua `migrateRunState`):
 
-- **Sprint 2 (Thế giới Biến động & Đời sống Sâu):**
-  - Mùa vụ 12 tháng thật (Tết Nguyên Đán, Mùa Hè, Black Friday/Cuối năm).
-  - Cập nhật Thuật toán theo Kỷ nguyên (1–2 năm xoay meta một lần: bùng nổ short-form, siết quảng cáo/RPM).
-  - Cơ chế **Cạn Ý Tưởng (Creative Block)** khi quay lặp 1 ngành quá lâu (bắt buộc đổi gió/du lịch/gặp bạn).
-  - Ngã rẽ Sinh viên (kỳ thi / quyết định bảo lưu bỏ học) & Dân văn phòng (KPI / nguy cơ bị sa thải).
-  - Khủng hoảng Bình luận & Drama có chuỗi lựa chọn xử lý truyền thông.
+### 7.1. Nhịp Ngày & Giới hạn Sự nghiệp 5 Năm
+- **Giới hạn thời gian:** `maxYears = 5` (**60 tháng**), mỗi tháng gồm **`28` ngày** (`day: 1..28`, `month: 1..60`).
+- **Bỏ AP cố định — thay bằng Thể lực (`stamina: 0..100`) & Độ No (`hunger: 0..100`):**
+  - Mọi hành động trong ngày (Quay source, Dựng clip, Học khóa học, Đi chơi/Xã hội, Làm thêm) đều tiêu hao `stamina` và giảm `hunger`.
+  - Khi đi ngủ (`SLEEP_NEXT_DAY`), ngày tăng lên `+1`, hồi `stamina` theo Môi trường sống & `hunger` (đói `< 20` bị phạt hồi stamina và tụt `health`). Hết **Ngày 28** sẽ tự động chạy chốt cuối tháng (lương, doanh thu thụ động, tiền thuê nhà, xu hướng tháng mới, sự kiện tháng).
+  - **Hệ thống Đồ ăn (`MealItem` & `foodInventory`):** Người chơi mua đồ ăn bằng tiền (Mì gói, Cơm hộp, Bữa Healthy, Tiệc Nạp Năng Lượng...) để ăn trực tiếp hoặc trữ tủ lạnh giúp hồi `hunger` + `stamina` (kèm hiệu ứng `health`/`stress`).
+
+### 7.2. Ổ cứng Source (`sourceLibrary`) & Quay theo Bối cảnh (`FilmingContext`)
+- **Tách pha Quay và pha Dựng:** Người chơi quay nguyên liệu thô theo **5 bối cảnh thực tế** (`pc_desk`, `studio_tripod`, `kitchen`, `sofa`, `outdoor_trip`) và lưu vào **Ổ cứng Source (`sourceLibrary`, giới hạn 10–12 ô)**.
+- **Vai trò Source (`SourceRole`):** `'hook' | 'aroll' | 'broll' | 'audio' | 'outdoor' | 'drama' | 'booking'`.
+- **Cấu trúc `VideoSource`:** Lưu `id`, `context`, `niche`, `role`, `quality`, `isDrama`, `createdMonth`, `shapeId`, `lockedRotation?`.
+- **Sự cố Quay lọc chặt theo Bối cảnh (`FilmingIncident`):**
+  - Mỗi sự cố **bắt buộc** khai báo `allowedContexts: FilmingContext[]` (và tùy chọn `allowedNiches?: NicheId[]`) — loại bỏ hoàn toàn lỗi sự cố bếp xuất hiện khi ngồi bàn PC.
+  - Bổ sung lựa chọn **`filmAsDrama` ("Quay luôn làm hậu trường")**: giữ máy quay tiếp tình huống sự cố để thu về một `VideoSource` mang vai trò `'drama'` (`isDrama: true`) cất vào ổ cứng nhằm kích hoạt combo Viral khi dựng.
+
+### 7.3. Block-Edit `4×4 → 7×7`, Polyomino 5–6 Ô & Kề Cạnh (`AdjacencyBonusLog`)
+- **Mở rộng Bảng Dựng:** Nâng kích thước bảng từ `4×4` (khởi đầu) → `5×5` → `6×6` → `7×7` (theo cấp `computer` & kỹ năng `editing`).
+- **Khối Polyomino lớn (5–6 ô) & Khóa xoay (`lockedRotation`):**
+  - Bổ sung 7 hình khối lớn chiến thuật: **Chữ U (`u_5`)**, **Chữ W (`w_5`)**, **Chữ Z bậc thang (`z_5`)**, **Dấu `+` (`plus_5`)**, **Chữ C khoét ruột (`c_6`)**, **Chữ T dài (`t_long_5`)**, **Chữ F lệch (`f_5`)**.
+  - Một số khối đặc biệt (như source quay lỗi góc hoặc khối Quảng cáo cứng) mang cờ `lockedRotation: true` — không thể xoay 90° trên bảng dựng.
+- **Tính điểm Kề cạnh trực giao (`AdjacencyBonusLog`):**
+  - Khi hai khối nằm cạnh nhau trên bảng dựng, hệ thống đánh giá tương tác theo `SourceRole` (VD: `hook + aroll` tăng giữ chân, `aroll + broll` tăng nhịp dựng, `audio + aroll` tăng độ chuyên nghiệp, `drama + hook` tăng đột biến tỉ lệ Viral, `booking + hook` bị phạt tụt điểm giữ chân, `booking + aroll` an toàn giữ trọn tiền tài trợ). Toàn bộ thưởng/phạt hiển thị rõ trong `adjacencyLogs`.
+
+---
+
+## 8. Roadmap Tiếp Theo (Sprint 2B & Sprint 3)
+
+- **Sprint 2B (Không gian 3D & Đời sống Trực quan):**
+  - Nâng cấp góc nhìn Dollhouse/Studio sang mô hình 3D tương tác (nhấn vào từng khu vực `pc_desk`, `kitchen`, `sofa`, `studio_tripod` để kích hoạt hành động tương ứng).
+  - Mùa vụ 12 tháng thật, Cạn Ý Tưởng (Creative Block) và chuỗi xử lý khủng hoảng Drama.
 - **Sprint 3 (Ekip, Đế chế & Roguelite Nâng cao):**
   - Thuê **Ekip** (Editor, Quay phim, Quản lý Booking) kèm gánh nặng lương cứng hàng tháng.
-  - **Kinh doanh Thương hiệu riêng** theo ngành (mở quán/đồ ăn vặt, bán phụ kiện, bán khóa học riêng).
-  - Tiến triển quan hệ sâu (kết hôn, bạn đồng hành quay dựng, hệ thống NPC Collab riêng).
-  - **Kỷ vật Di Sản (Relics)** mang theo giữa các kiếp & **Chế độ Thử thách (Challenge Runs)** nhân đôi Điểm Di Sản.
+  - **Kinh doanh Thương hiệu riêng** theo ngành & **Kỷ vật Di Sản (Relics)** + Chế độ Thử thách.
+

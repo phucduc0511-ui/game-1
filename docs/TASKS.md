@@ -156,33 +156,144 @@
 ## Nhóm 3: `[QA]` — Kiểm thử, Block-Edit & Cân bằng (`tests/`)
 
 ### `[QA-01]` Unit Tests cho Block-Edit Grid (`2×2` → `5×5`) & Pha Quay
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-02]`
 - **Phạm vi file:**
-  - `tests/core/editingGrid.test.ts`
-  - `tests/core/productionSession.test.ts`
+  - `tests/core/editingGrid.test.ts` (và `src/core/engine/__tests__/editingGrid.test.ts`)
+  - `tests/core/productionSession.test.ts` (và `src/core/engine/__tests__/productionSession.test.ts`)
 - **Acceptance Criteria:**
   - Kiểm chứng xoay khối 90°, chặn đặt đè/tràn biên trên lưới `2×2`, `3×3`, `4×4`, `5×5`.
   - Kiểm chứng thưởng kín hàng/cột, thưởng lấp đầy 100%, thuật toán `autoPackBlocks` không bao giờ tạo trạng thái lỗi, và kiểm chứng điều kiện nhận tiền khi đặt khối Booking vào lưới.
 
 ### `[QA-02]` Unit Tests cho Life Sim, Đa ngành, Thất bại Sớm & Roguelite
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-03]`, `[GAMEPLAY-04]`, `[GAMEPLAY-05]`
 - **Phạm vi file:**
-  - `tests/core/lifeSimAndContent.test.ts`
-  - `tests/core/endingsAndLegacy.test.ts`
+  - `tests/scenarios/fullLifeCycle.integration.test.ts`
+  - `tests/scenarios/edgeCases.qa.test.ts`
 - **Acceptance Criteria:**
   - Kiểm chứng 3 hoàn cảnh sống, nghỉ việc Full-time, mốc bật kiếm tiền, Fan cứng giảm phạt loãng tệp đa ngành, Booking mạo hiểm có thể kích hoạt phốt.
   - Kiểm chứng đủ 5 trạng thái kết thúc kiếp, rút Thẻ Phát Triển, và mở khóa Ngành mới từ Điểm Di Sản có hiệu lực ở Kiếp 2.
 
 ### `[QA-03]` Headless Playthrough & Cân bằng 100 Kiếp (`5–8 năm`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P1
 - **Phụ thuộc:** `[GAMEPLAY-05]`
 - **Phạm vi file:**
-  - `tests/scenarios/balanceSimulation.test.ts`
+  - `src/core/__tests__/headlessSimulation.test.ts`
+  - `docs/QA_REPORT_SPRINT1.md`
 - **Acceptance Criteria:**
-  - Chạy tự động 100 kiếp (dùng Auto-Production) theo 3 phong cách (Văn phòng an toàn, Tự do cày cực đoan, Sinh viên đa ngành).
-  - Xác nhận không xảy ra `NaN`, `Infinity`, kẹt AP/soft-lock; cày cực đoan thật sự bị Burnout/Suy kiệt sớm; tỉ lệ đạt mốc 5–8 năm tăng rõ rệt khi có nâng cấp Di Sản ở Kiếp 3+.
+  - Chạy tự động mô phỏng đa chiến lược; xác nhận không có `NaN`, `Infinity`, kẹt AP/soft-lock; cày cực đoan bị Burnout/Suy kiệt sớm; đã chốt vá toàn bộ P0/P1.
+
+---
+
+# Sprint 2A Task Breakdown — Đại Tu Lõi Gameplay (Chưa làm 3D)
+
+> **Phạm vi Sprint 2A:** Chuyển đổi lõi sang **nhịp 28 ngày/tháng × 5 năm (60 tháng)** với **Stamina & Độ No (`hunger`) + Đồ ăn**, **Ổ cứng Source (`sourceLibrary` 10–12 ô) & Quay theo 5 bối cảnh**, **Sự cố lọc bối cảnh + `filmAsDrama`**, và **Block-Edit `4×4 → 7×7` với Polyomino 5–6 ô + `lockedRotation` + Kề cạnh (`AdjacencyBonusLog`)**.  
+> **Ghi chú tách pha:** Toàn bộ không gian 3D / camera / mô hình phòng 3D thuộc **Sprint 2B** — Sprint 2A giữ nguyên giao diện 2D mobile-first để tập trung hoàn thiện và cân bằng lõi gameplay.
+
+---
+
+## Nhóm 1: `[GAMEPLAY]` — Đại Tu Lõi Engine Sprint 2A (`src/core/`)
+
+### `[GAMEPLAY-2A-01]` Dữ liệu Sprint 2A (Đồ ăn, Polyomino 5–6 ô & Sự cố theo Bối cảnh)
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `src/types/*` (đã cập nhật sẵn cho Sprint 2A)
+- **Phạm vi file:**
+  - `src/core/config.ts` (cập nhật `maxYears: 5`, `maxCareerMonths: 60`, `daysPerMonth: 28`, `maxSourceStorage: 12`, thông số `stamina`/`hunger`)
+  - `src/core/data/meals.ts` (danh mục 5–6 `MealItem` từ Mì gói rẻ đến Bữa Healthy / Tiệc hồi sức)
+  - `src/core/data/blocks.ts` (thêm 7 mẫu `PolyominoShapeTemplate` 5–6 ô: `u_5`, `w_5`, `z_5`, `plus_5`, `c_6`, `t_long_5`, `f_5`)
+  - `src/core/data/cardsAndEvents.ts` (thêm bộ `FILMING_INCIDENTS` có bắt buộc `allowedContexts` + `allowedNiches?` + lựa chọn `filmAsDrama`)
+  - `src/core/data/catalog.ts` (gắn `meals`, `filmingIncidents`, `polyominoTemplates` vào `GAME_CATALOG`)
+- **Acceptance Criteria:**
+  - Mọi `FilmingIncident` đều có `allowedContexts` không rỗng và ít nhất 1 lựa chọn `filmAsDrama` ở các sự cố phù hợp.
+  - Toàn bộ 7 hình Polyomino 5–6 ô có số ô chính xác (5 hoặc 6 ô), liên thông trực giao và chuẩn hóa tọa độ gốc `(0,0)`.
+
+### `[GAMEPLAY-2A-02]` Nhịp Ngày (28 ngày × 60 tháng), Stamina, Độ No & Hệ thống Đồ ăn
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-01]`
+- **Phạm vi file:**
+  - `src/core/engine/dayCycle.ts`
+  - `src/core/engine/lifeSim.ts`
+  - `src/core/engine/createRun.ts`
+  - `src/core/engine/turnResolver.ts`
+- **Acceptance Criteria:**
+  - Bỏ ràng buộc AP cố định; chuyển mọi hành động sang tiêu hao `stamina` + giảm `hunger`.
+  - Xử lý đầy đủ `BUY_MEAL`, `EAT_MEAL`, `SLEEP_NEXT_DAY`: ngày chạy `1..28`, hết Ngày 28 tự động chốt cuối tháng (thu nhập thụ động, lương, tiền nhà, trend mới, sự kiện tháng) và sang Ngày 1 tháng sau; hết Tháng 60 (5 năm) tự động kết thúc `career_completed`.
+  - Phạt đói (`hunger < 20`): giảm lượng `stamina` hồi sau khi ngủ và trừ nhẹ `health`.
+  - Đảm bảo `migrateRunState` chuyển đổi Save Sprint 1 sang cấu trúc Sprint 2A sạch sẽ, không mất dữ liệu.
+
+### `[GAMEPLAY-2A-03]` Ổ cứng Source (`sourceLibrary` 10–12 ô) & Quay theo Bối cảnh
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-01]`, `[GAMEPLAY-2A-02]`
+- **Phạm vi file:**
+  - `src/core/engine/sourceLibrary.ts`
+  - `src/core/engine/productionSession.ts`
+- **Acceptance Criteria:**
+  - Xử lý `FILM_SOURCE` (lọc sự cố đúng `allowedContexts` & `allowedNiches`), trả `SOURCE_STORAGE_FULL` khi ổ cứng đạt `maxSourceStorage` (10–12 ô).
+  - Nếu người chơi chọn nhánh `filmAsDrama` ("Quay luôn làm hậu trường"), sinh thêm/lưu `VideoSource` có `role: 'drama'`, `isDrama: true`.
+  - Xử lý `DELETE_SOURCE` (giải phóng ổ cứng) và `START_EDIT_FROM_SOURCES` (chọn nhiều source từ ổ cứng để nạp vào bảng Block-Edit, tiêu thụ source sau khi `FINISH_PRODUCTION`).
+
+### `[GAMEPLAY-2A-04]` Block-Edit `4×4 → 7×7`, `lockedRotation` & Tính điểm Kề cạnh (`AdjacencyBonusLog`)
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-01]`, `[GAMEPLAY-2A-03]`
+- **Phạm vi file:**
+  - `src/core/engine/editingGrid.ts`
+  - `src/core/engine/contentSimulator.ts`
+  - `src/core/index.ts`
+- **Acceptance Criteria:**
+  - `getEditGridSize` trả về `4 | 5 | 6 | 7` theo bậc `computer` và `editing`.
+  - `ROTATE_TRAY_BLOCK` trả lỗi `BLOCK_ROTATION_LOCKED` khi `block.lockedRotation === true`.
+  - `scoreEditGrid` tính thêm `adjacencyScoreDelta` và danh sách `adjacencyLogs` (cộng điểm cho `hook+aroll`, `aroll+broll`, `audio+aroll`, `drama+hook` tăng Viral; phạt nhẹ `booking+hook`).
+  - `autoPackBlocks` hỗ trợ tốt lưới tới `7×7`, khối Polyomino 5–6 ô và tôn trọng `lockedRotation`.
+  - Viết bổ sung unit test trong `src/core/engine/__tests__/` cho toàn bộ cơ chế Sprint 2A và giữ 100% test pass.
+
+---
+
+## Nhóm 2: `[UI]` — Giao diện Mobile-first cho Sprint 2A (`src/ui/` — Chưa làm 3D)
+
+### `[UI-2A-01]` HUD Nhịp Ngày (5 Năm · 28 Ngày), Thanh Stamina/Độ No & Tủ Đồ Ăn
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-02]`
+- **Phạm vi file:**
+  - `src/ui/components/StatusHud.tsx`
+  - `src/ui/components/LifeSocialPanel.tsx`
+  - `src/ui/screens/RunDashboardScreen.tsx`
+- **Acceptance Criteria:**
+  - HUD hiển thị `Năm X · Tháng Y/60 · Ngày Z/28`, thay hiển thị AP bằng thanh **Thể lực (`Stamina`)** và thanh **Độ No (`Hunger`)** (cảnh báo khi đói `< 20`).
+  - Nút Footer chuyển từ "Qua Tháng" sang **"Đi Ngủ (Qua Ngày ▶)"** (hiển thị rõ mốc chốt tháng ở Ngày 28).
+  - Thêm mục **Mua & Ăn Đồ Ăn (`MealItem` / `foodInventory`)** trong `LifeSocialPanel` lấy giá trực tiếp từ `catalog.meals`.
+
+### `[UI-2A-02]` Chọn Bối Cảnh Quay (`FilmingContext`), Ổ Cứng Source & Nhánh `filmAsDrama`
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-03]`
+- **Phạm vi file:**
+  - `src/ui/components/ContentPrepModal.tsx`
+  - `src/ui/components/FilmingMiniGame.tsx`
+  - `src/ui/components/SourceLibraryModal.tsx` *(mới)*
+- **Acceptance Criteria:**
+  - Cho phép chọn 1 trong 5 bối cảnh quay (`pc_desk`, `studio_tripod`, `kitchen`, `sofa`, `outdoor_trip`) và vai trò source (`SourceRole`) để quay lưu vào **Ổ cứng Source (X/12 ô)**.
+  - `FilmingMiniGame` làm nổi bật nút chọn **"🎬 Quay luôn làm hậu trường (`filmAsDrama`)"** khi gặp sự cố đúng bối cảnh.
+  - `SourceLibraryModal` hiển thị danh sách source đã quay (badge Role, Niche, Quality, Drama, hình khối, icon khóa xoay), hỗ trợ xóa source và chọn nhiều source để bấm **"Vào Bảng Dựng Block-Edit"**.
+
+### `[UI-2A-03]` Bảng Block-Edit `4×4 → 7×7`, Khối Polyomino 5–6 Ô & Bảng Log Kề Cạnh
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2A-04]`
+- **Phạm vi file:**
+  - `src/ui/components/EditGridMiniGame.tsx`
+- **Acceptance Criteria:**
+  - Lưới tự động co giãn mượt từ `4×4` đến `7×7` không tràn ngang màn hình dọc `390×844`.
+  - Hiển thị rõ hình khối Polyomino 5–6 ô trong khay dưới, hiển thị biểu tượng khóa xoay `🔒` và vô hiệu hóa nút Xoay 90° với khối `lockedRotation: true`.
+  - Hiển thị trực quan danh sách `adjacencyLogs` (xanh cho combo cộng điểm/Viral, đỏ cho phạt đặt Booking sát Hook) ngay dưới bảng dựng khi xếp gạch.
+
+> **Ghi chú Sprint 2B (3D):** Sau khi Sprint 2A vượt qua cổng QA & cân bằng, **Sprint 2B** sẽ triển khai phòng 3D tương tác (tách riêng trong `src/ui/3d/`), kết nối trực tiếp vào `FilmingContext` đã có sẵn từ Sprint 2A.
+

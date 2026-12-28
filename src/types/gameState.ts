@@ -19,12 +19,17 @@ import type {
 } from './creator';
 import type {
   ActiveProductionSession,
+  EditFromSourcesInput,
   EditGridScoreBreakdown,
   EditGridSize,
   EditGridState,
+  FilmSourceInput,
+  FilmingIncident,
   FilmingInput,
   FixedEditBlockTemplate,
   GridCoordinate,
+  PolyominoShapeTemplate,
+  VideoSource,
 } from './production';
 import type {
   ActiveRandomEvent,
@@ -32,6 +37,7 @@ import type {
   DevelopmentCardDefinition,
   EnvironmentDefinition,
   EquipmentUpgradeDefinition,
+  MealItem,
   PendingDevelopmentDraft,
   RandomEventDefinition,
   RestOptionId,
@@ -46,13 +52,19 @@ import type {
 } from './roguelite';
 
 export interface GameConfig {
-  /** Minimum career horizon where full retirement bonus unlocks (60 months = 5 years) */
+  /** Minimum career horizon where full retirement bonus unlocks (Sprint 1: 60m; Sprint 2A: 36m/60m) */
   readonly careerMilestoneMonths: number;
-  /** Maximum career length before automatic glorious retirement (96 months = 8 years) */
+  /** Maximum career length before automatic glorious retirement (Sprint 2A: 60 months = 5 years) */
   readonly maxCareerMonths: number;
+  /** Sprint 2A: Career cap in years (5 years = 60 months) */
+  readonly maxYears?: number;
+  /** Sprint 2A: Number of days per month (28 days) */
+  readonly daysPerMonth?: number;
+  /** Sprint 2A: Maximum VideoSource slots stored on the creator's hard drive (10-12) */
+  readonly maxSourceStorage?: number;
   /** Earliest month the player may voluntarily retire (12 months = 1 year) */
   readonly minRetireMonth: number;
-  /** Base Action Points refreshed at the start of every month before job/study reservation */
+  /** Base Action Points refreshed at the start of every month (Sprint 1 legacy; replaced by daily stamina in Sprint 2A) */
   readonly actionPointsPerMonth: number;
   /** Default starting cash before background & meta upgrades */
   readonly baseStartingCash: number;
@@ -67,19 +79,27 @@ export type MonthlyLogKind = 'content' | 'upgrade' | 'life' | 'finance' | 'event
 export interface MonthlyLogEntry {
   readonly id: string;
   readonly month: number;
+  readonly day?: number;
   readonly kind: MonthlyLogKind;
   readonly message: string;
 }
 
 export interface RunState {
+  /** Schema version for save migration (undefined or 1 = Sprint 1, 2 = Sprint 2A) */
+  readonly schemaVersion?: 1 | 2;
   readonly runNumber: number;
   readonly seed: number;
   readonly rngState: number;
-  /** 1-indexed current month (1..96) */
+  /** 1-indexed current month (Sprint 2A: 1..60; Sprint 1 legacy: 1..96) */
   readonly currentMonth: number;
+  /** Sprint 2A: 1-indexed day within the current month (1..28); defaults to 1 on Sprint 1 migration */
+  readonly currentDay?: number;
+  /** Sprint 1 legacy AP remaining; superseded by creator.vitals.stamina in Sprint 2A */
   readonly actionPointsRemaining: number;
   readonly creator: CreatorState;
   readonly unlockedNiches: ReadonlyArray<NicheId>;
+  /** Sprint 2A: Hard-drive library of filmed raw sources (capped at 10-12 slots) */
+  readonly sourceLibrary?: ReadonlyArray<VideoSource>;
   readonly currentTrend: MonthlyTrend;
   readonly activeProduction: ActiveProductionSession | null;
   readonly pendingEvent: ActiveRandomEvent | null;
@@ -106,6 +126,21 @@ export type GameAction =
   | { readonly type: 'ROTATE_TRAY_BLOCK'; readonly payload: { readonly blockId: string } }
   | { readonly type: 'AUTO_PACK_EDIT_GRID' }
   | { readonly type: 'FINISH_PRODUCTION' }
+  /** Sprint 2A: Source hard-drive & decoupled Film / Edit workflow */
+  | { readonly type: 'FILM_SOURCE'; readonly payload: FilmSourceInput }
+  | { readonly type: 'DELETE_SOURCE'; readonly payload: { readonly sourceId: string } }
+  | { readonly type: 'START_EDIT_FROM_SOURCES'; readonly payload: EditFromSourcesInput }
+  /** Sprint 2A: Daily Stamina, Hunger, Meals & Sleep cycle */
+  | {
+      readonly type: 'BUY_MEAL';
+      readonly payload: {
+        readonly mealId: string;
+        readonly quantity?: number;
+        readonly eatImmediately?: boolean;
+      };
+    }
+  | { readonly type: 'EAT_MEAL'; readonly payload: { readonly mealId: string } }
+  | { readonly type: 'SLEEP_NEXT_DAY' }
   /** Life Sim & Progression actions */
   | { readonly type: 'TAKE_COURSE'; readonly payload: { readonly courseId: string } }
   | {
@@ -133,6 +168,11 @@ export type ActionErrorCode =
   | 'NO_ACTIVE_PRODUCTION'
   | 'INVALID_PRODUCTION_PHASE'
   | 'INVALID_BLOCK_PLACEMENT'
+  | 'BLOCK_ROTATION_LOCKED'
+  | 'SOURCE_STORAGE_FULL'
+  | 'SOURCE_NOT_FOUND'
+  | 'INSUFFICIENT_STAMINA'
+  | 'MEAL_NOT_OWNED'
   | 'PENDING_EVENT_REQUIRED'
   | 'NO_PENDING_EVENT'
   | 'INVALID_EVENT_CHOICE'
@@ -153,8 +193,10 @@ export type ActionErrorCode =
 export interface TurnReport {
   readonly actionType: GameAction['type'];
   readonly month: number;
+  readonly day?: number;
   readonly summaryText: string;
   readonly contentResult?: ContentPerformanceResult;
+  readonly createdSource?: VideoSource;
   readonly passiveIncomeEarned?: number;
   readonly salaryEarned?: number;
   readonly upkeepPaid?: number;
@@ -192,6 +234,10 @@ export interface GameCatalog {
   readonly developmentCards: ReadonlyArray<DevelopmentCardDefinition>;
   readonly events: ReadonlyArray<RandomEventDefinition>;
   readonly metaUpgrades: ReadonlyArray<MetaUpgradeDefinition>;
+  /** Sprint 2A optional catalog extensions */
+  readonly meals?: ReadonlyArray<MealItem>;
+  readonly filmingIncidents?: ReadonlyArray<FilmingIncident>;
+  readonly polyominoTemplates?: ReadonlyArray<PolyominoShapeTemplate>;
 }
 
 export interface MetaPurchaseResult {
@@ -219,10 +265,13 @@ export interface GameEngineApi {
   readonly getMetaUpgradeCost: (metaState: MetaSaveState, upgradeId: MetaUpgradeId) => number;
   readonly getEditGridSize: (computerTier: EquipmentTier, editingSkill: number) => EditGridSize;
   readonly scoreEditGrid: (grid: EditGridState) => EditGridScoreBreakdown;
-  readonly formatCareerDate: (month: number) => {
+  readonly formatCareerDate: (month: number, day?: number) => {
     readonly year: number;
     readonly monthOfYear: number;
+    readonly dayOfMonth?: number;
     readonly label: string;
   };
   readonly getRecommendedNiches: (state: RunState) => ReadonlyArray<NicheId>;
+  /** Sprint 2A: migrates Sprint 1 saved RunState cleanly to Sprint 2A defaults without data loss */
+  readonly migrateRunState?: (raw: unknown) => RunState | null;
 }

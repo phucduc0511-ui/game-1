@@ -101,3 +101,25 @@ Trước khi bàn giao bất kỳ đầu việc nào trong `docs/TASKS.md`, agen
 2. `npm run typecheck` trả về `0 errors`.
 3. `npm test` vượt qua toàn bộ bộ kiểm thử hiện có.
 4. `npm run build` đóng gói thành công (với thay đổi liên quan đến `src/ui/` hoặc config).
+
+---
+
+## 4. Kiến trúc Mở Rộng Sprint 2A (Đại tu Lõi Gameplay — Chưa làm 3D)
+
+Sprint 2A mở rộng lõi mô phỏng trên chính hợp đồng `src/types/` theo hướng **tương thích ngược hoàn toàn** với Sprint 1 (phần đồ họa 3D được cô lập hoàn toàn sang **Sprint 2B** để không cản tiến độ cân bằng gameplay):
+
+### 4.1. Hợp đồng Di trú Save (`schemaVersion: 1 → 2`)
+- `localStorage` giữ nguyên 2 khóa `creator_legacy_meta_v1` và `creator_legacy_run_v1`.
+- Khi tải `RunState` cũ từ Sprint 1 (chưa có `schemaVersion`), `src/ui/hooks/useGameEngine.ts` luôn gọi qua `gameEngine.migrateRunState(raw)` (đã cài sẵn trong `src/core/index.ts`):
+  - Gán `schemaVersion = 2`, `currentDay = 1`, `sourceLibrary = []`, `creator.foodInventory = {}`.
+  - Khởi tạo `creator.vitals.stamina = creator.vitals.energy` và `creator.vitals.hunger = 80`.
+- Quy tắc bất biến: **Không bao giờ làm crash hoặc xóa mất tiến độ người chơi đang lưu từ Sprint 1.**
+
+### 4.2. Phân chia Module mới trong `src/core/` (Sprint 2A)
+- **`src/core/data/meals.ts`:** Danh mục `MealItem` (đồ ăn hồi `hunger` + `stamina`).
+- **`src/core/data/blocks.ts`:** Bổ sung `POLYOMINO_TEMPLATES` (7 khối lớn 5–6 ô: `u_5`, `w_5`, `z_5`, `plus_5`, `c_6`, `t_long_5`, `f_5`) & quy tắc kề cạnh (`ADJACENCY_RULES`).
+- **`src/core/data/cardsAndEvents.ts`:** Bổ sung danh mục `FILMING_INCIDENTS` có bắt buộc `allowedContexts` + `allowedNiches?` + lựa chọn `filmAsDrama`.
+- **`src/core/engine/editingGrid.ts`:** Mở rộng `getEditGridSize` (`4 | 5 | 6 | 7`), chặn xoay khi `block.lockedRotation === true`, và bổ sung hàm thuần `evaluateAdjacencyBonuses(grid)` trả về `adjacencyScoreDelta` + `adjacencyLogs`.
+- **`src/core/engine/sourceLibrary.ts`:** Quản lý ổ cứng 10–12 ô (`FILM_SOURCE`, `DELETE_SOURCE`, `START_EDIT_FROM_SOURCES`, sinh `VideoSource` từ kết quả quay hoặc `filmAsDrama`).
+- **`src/core/engine/dayCycle.ts`:** Quản lý nhịp ngày (`day: 1..28`, `month: 1..60`, `maxYears = 5`), tiêu hao `stamina`/`hunger`, ăn uống (`BUY_MEAL`, `EAT_MEAL`) và ngủ qua ngày (`SLEEP_NEXT_DAY` tự gọi chốt cuối tháng ở Ngày 28).
+

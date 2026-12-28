@@ -41,9 +41,13 @@ function loadStoredRun(): RunState | null {
   try {
     const raw = window.localStorage.getItem(RUN_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as RunState;
-    if (parsed && typeof parsed.currentMonth === 'number' && parsed.creator) {
-      return parsed;
+    const parsed: unknown = JSON.parse(raw);
+    if (gameEngine.migrateRunState) {
+      return gameEngine.migrateRunState(parsed);
+    }
+    const legacy = parsed as RunState;
+    if (legacy && typeof legacy.currentMonth === 'number' && legacy.creator) {
+      return legacy;
     }
   } catch {
     // Ignore corrupted storage
