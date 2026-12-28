@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  BALANCE,
   getEditGridSize,
   getEffectiveCourseCost,
   getEffectiveEquipmentCost,
@@ -39,7 +40,8 @@ export function UpgradeShopModal({
   onClose,
 }: UpgradeShopModalProps) {
   const [tab, setTab] = useState<UpgradeShopTab>(initialTab);
-  const { creator, actionPointsRemaining } = runState;
+  const { creator } = runState;
+  const stamina = creator.vitals.stamina ?? creator.vitals.energy;
   const currentGridSize = getEditGridSize(creator.equipment.computer, creator.skills.editing);
 
   return (
@@ -49,11 +51,14 @@ export function UpgradeShopModal({
         <div className="flex items-center justify-between border-b border-[#E6EEF6] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#1D72C8]">
-              Cửa Hàng Thiết Bị, Khóa Học &amp; Phòng Quay
+              Cửa Hàng Thiết Bị, Học Skill &amp; Phòng Quay
             </h2>
             <p className="text-[11px] font-semibold text-[#5A6E82]">
-              Số dư: <strong className="text-[#1A2B3C]">${creator.finances.cash.toLocaleString('vi-VN')}</strong> ·{' '}
-              {actionPointsRemaining} AP · Bảng Edit {currentGridSize}×{currentGridSize}
+              Số dư:{' '}
+              <strong className="text-[#1A2B3C]">
+                ${creator.finances.cash.toLocaleString('vi-VN')}
+              </strong>{' '}
+              · Thể lực {Math.round(stamina)}/100 · Bảng Edit {currentGridSize}×{currentGridSize}
             </p>
           </div>
           <button
@@ -67,7 +72,7 @@ export function UpgradeShopModal({
         </div>
 
         {/* 3 Sims Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 bg-[#F4F7FA] px-3 py-2 border-b border-[#E6EEF6]">
+        <div className="grid grid-cols-3 gap-1.5 border-b border-[#E6EEF6] bg-[#F4F7FA] px-3 py-2">
           <button
             type="button"
             id="tab-shop-equipment"
@@ -75,10 +80,10 @@ export function UpgradeShopModal({
             className={`rounded-xl py-1.5 text-xs font-extrabold transition ${
               tab === 'equipment'
                 ? 'bg-[#1D72C8] text-white shadow-xs'
-                : 'bg-white text-[#5A6E82] border border-[#DCE4EE]'
+                : 'border border-[#DCE4EE] bg-white text-[#5A6E82]'
             }`}
           >
-            Thiết Bị (0 AP)
+            Thiết Bị
           </button>
           <button
             type="button"
@@ -87,10 +92,10 @@ export function UpgradeShopModal({
             className={`rounded-xl py-1.5 text-xs font-extrabold transition ${
               tab === 'courses'
                 ? 'bg-[#2F7D95] text-white shadow-xs'
-                : 'bg-white text-[#5A6E82] border border-[#DCE4EE]'
+                : 'border border-[#DCE4EE] bg-white text-[#5A6E82]'
             }`}
           >
-            Khóa Học (1 AP)
+            Học Skill
           </button>
           <button
             type="button"
@@ -99,7 +104,7 @@ export function UpgradeShopModal({
             className={`rounded-xl py-1.5 text-xs font-extrabold transition ${
               tab === 'environment'
                 ? 'bg-[#46B94E] text-white shadow-xs'
-                : 'bg-white text-[#5A6E82] border border-[#DCE4EE]'
+                : 'border border-[#DCE4EE] bg-white text-[#5A6E82]'
             }`}
           >
             Phòng Quay
@@ -126,7 +131,7 @@ export function UpgradeShopModal({
                       </span>
                       {slot === 'computer' && (
                         <span className="ml-1.5 rounded-full bg-[#EAF3FC] px-2 py-0.5 text-[10px] font-bold text-[#1D72C8]">
-                          Mở rộng lưới Edit
+                          Mở rộng lưới 4×4 → 7×7
                         </span>
                       )}
                     </div>
@@ -217,39 +222,73 @@ export function UpgradeShopModal({
 
               {catalog.courses.map((course) => {
                 const discountedCost = getEffectiveCourseCost(creator, course.cost);
+                const staminaCost = Math.max(12, course.energyCost * 2);
+                const daysSpent =
+                  course.minSkillRequired > 0
+                    ? BALANCE.dayCycle.courseDaysPro
+                    : BALANCE.dayCycle.courseDaysBasic;
+                const hungerCost = BALANCE.dayCycle.courseHungerCost;
                 const skillOk = creator.skills[course.targetSkill] >= course.minSkillRequired;
-                const canAfford =
-                  actionPointsRemaining >= course.apCost &&
-                  skillOk &&
-                  creator.finances.cash >= discountedCost;
+                const staminaOk = stamina >= staminaCost;
+                const cashOk = creator.finances.cash >= discountedCost;
+                const canLearn = skillOk && staminaOk && cashOk;
 
                 return (
                   <div key={course.id} className="sims-panel-soft p-3">
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="min-w-0">
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#2F7D95] border border-[#D4E3EE]">
+                      <div className="min-w-0 flex-1">
+                        <span className="rounded-full border border-[#D4E3EE] bg-white px-2 py-0.5 text-[10px] font-bold text-[#2F7D95]">
                           {SKILL_LABELS[course.targetSkill]} +{course.skillGain}
                         </span>
                         <div className="mt-1 text-xs font-extrabold text-[#1A2B3C]">
                           {course.name}
                         </div>
                         <p className="mt-0.5 text-[11px] text-[#5A6E82]">{course.description}</p>
+
+                        {/* Explicit Sprint 2A Cost Pills: Days + Stamina + Cash (+ Hunger) */}
+                        <div className="mt-2 flex flex-wrap gap-1 text-[10px] font-extrabold">
+                          <span className="rounded-full border border-[#C5DDF4] bg-[#EAF3FC] px-2 py-0.5 text-[#1D72C8]">
+                            📅 {daysSpent} ngày
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 ${
+                              staminaOk
+                                ? 'border-[#C1E4C4] bg-[#EDF9EE] text-[#287D2F]'
+                                : 'border-[#E7B5A7] bg-[#FDF1ED] text-[#C95B3C]'
+                            }`}
+                          >
+                            ⚡ -{staminaCost} Thể lực
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 ${
+                              cashOk
+                                ? 'border-[#E2BA91] bg-[#FCF5EC] text-[#9A5B1A]'
+                                : 'border-[#E7B5A7] bg-[#FDF1ED] text-[#C95B3C]'
+                            }`}
+                          >
+                            💵 ${discountedCost}
+                          </span>
+                          <span className="rounded-full border border-[#DCE4EE] bg-white px-2 py-0.5 text-[#5A6E82]">
+                            🍜 -{hungerCost} No
+                          </span>
+                        </div>
+
                         {!skillOk && (
                           <p className="mt-1 text-[10px] font-bold text-[#C95B3C]">
-                            Yêu cầu {SKILL_LABELS[course.targetSkill]} &gt;= {course.minSkillRequired}
+                            🔒 Yêu cầu {SKILL_LABELS[course.targetSkill]} &gt;= {course.minSkillRequired}
                           </p>
                         )}
                       </div>
                       <button
                         type="button"
                         id={`btn-course-${course.id}`}
-                        disabled={!canAfford}
+                        disabled={!canLearn}
                         onClick={() =>
                           onDispatch({ type: 'TAKE_COURSE', payload: { courseId: course.id } })
                         }
                         className="sims-btn-blue shrink-0 rounded-xl px-3 py-2 text-xs font-extrabold"
                       >
-                        ${discountedCost} · {course.apCost}AP
+                        Học ngay
                       </button>
                     </div>
                   </div>
@@ -288,7 +327,7 @@ export function UpgradeShopModal({
                       <div>
                         <div className="text-xs font-extrabold text-[#1A2B3C]">{env.name}</div>
                         <div className="text-[11px] font-semibold text-[#5A6E82]">
-                          Sinh hoạt phí: ${env.monthlyUpkeep}/tháng · Hồi +{env.monthlyEnergyRecovery} Energy
+                          Sinh hoạt phí: ${env.monthlyUpkeep}/tháng · Hồi +{env.monthlyEnergyRecovery} Thể lực
                         </div>
                       </div>
                       {isCurrent ? (

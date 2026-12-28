@@ -8,10 +8,11 @@ import {
 export type StageViewMode = 'dollhouse' | 'studio';
 
 export type HotspotActionId =
-  | 'produce_clip'
+  | 'film_source'
+  | 'open_source_library'
   | 'open_gear_shop'
   | 'open_course_shop'
-  | 'quick_rest'
+  | 'open_meals'
   | 'open_social';
 
 interface DollhouseStageProps {
@@ -29,54 +30,48 @@ interface HotspotConfig {
   readonly top: string;
   readonly left: string;
   readonly accentColor: string;
-  readonly requiresAp: boolean;
 }
 
 const DOLLHOUSE_HOTSPOTS: ReadonlyArray<HotspotConfig> = [
   {
-    id: 'produce_clip',
+    id: 'film_source',
     label: 'Bàn Quay & PC',
-    subLabel: 'Quay Clip (1 AP)',
+    subLabel: 'Đi Quay Source',
     top: '27%',
     left: '27%',
     accentColor: '#46B94E',
-    requiresAp: true,
   },
   {
     id: 'open_gear_shop',
     label: 'Kệ Gear & Đèn',
     subLabel: 'Sắm Thiết Bị',
     top: '19%',
-    left: '71%',
+    left: '72%',
     accentColor: '#D89B62',
-    requiresAp: false,
   },
   {
     id: 'open_course_shop',
     label: 'Góc Học Tập',
-    subLabel: 'Khóa Học (1 AP)',
-    top: '52%',
+    subLabel: 'Học Skill',
+    top: '51%',
     left: '76%',
     accentColor: '#2F7D95',
-    requiresAp: true,
   },
   {
-    id: 'quick_rest',
-    label: 'Giường Nghỉ',
-    subLabel: 'Hồi Sức (1 AP)',
+    id: 'open_meals',
+    label: 'Bếp & Tủ Ăn',
+    subLabel: 'Ăn Uống / Hồi No',
     top: '72%',
     left: '26%',
     accentColor: '#1D72C8',
-    requiresAp: true,
   },
   {
     id: 'open_social',
     label: 'Cửa & Sofa',
-    subLabel: 'Xã Hội & Việc',
+    subLabel: 'Xã Hội & Nghỉ',
     top: '77%',
-    left: '67%',
+    left: '68%',
     accentColor: '#C95B3C',
-    requiresAp: false,
   },
 ];
 
@@ -88,18 +83,18 @@ export function DollhouseStage({
   onHotspotClick,
 }: DollhouseStageProps) {
   const studioImg = STUDIO_SCENE_BY_TIER[runState.creator.environmentTier];
-  const hasAp = runState.actionPointsRemaining > 0;
+  const sourceCount = runState.sourceLibrary?.length ?? 0;
 
   return (
     <section className="relative flex flex-1 flex-col overflow-hidden rounded-2xl border border-[#D4E0EC] bg-[#EAE2D7] shadow-inner">
-      {/* Top Floating View Mode Switcher + Booking Indicator */}
-      <div className="absolute left-2.5 right-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
+      {/* Top Floating View Mode Switcher + Source/Booking Indicator */}
+      <div className="absolute left-2.5 right-2.5 top-2.5 z-10 flex items-center justify-between gap-1.5">
         <div className="inline-flex rounded-full border border-[#DCE4EE] bg-white/95 p-0.5 shadow-sm backdrop-blur-xs">
           <button
             type="button"
             id="btn-view-dollhouse"
             onClick={() => onToggleViewMode('dollhouse')}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
+            className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold transition ${
               viewMode === 'dollhouse'
                 ? 'bg-[#1D72C8] text-white'
                 : 'text-[#5A6E82] hover:text-[#1A2B3C]'
@@ -111,31 +106,43 @@ export function DollhouseStage({
             type="button"
             id="btn-view-studio"
             onClick={() => onToggleViewMode('studio')}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
+            className={`rounded-full px-2.5 py-1 text-[10.5px] font-extrabold transition ${
               viewMode === 'studio'
                 ? 'bg-[#1D72C8] text-white'
                 : 'text-[#5A6E82] hover:text-[#1A2B3C]'
             }`}
           >
-            Góc Quay (Tier {runState.creator.environmentTier})
+            Góc Quay (T{runState.creator.environmentTier})
           </button>
         </div>
 
-        {runState.acceptedBookingOffers.length > 0 && (
-          <button
-            type="button"
-            id="btn-stage-booking-reminder"
-            onClick={() => onHotspotClick('produce_clip')}
-            className="rounded-full border border-[#D89B62] bg-[#FFF8EB]/95 px-2.5 py-1 text-[10px] font-extrabold text-[#9B5C1B] shadow-xs"
-          >
-            💼 {runState.acceptedBookingOffers.length} Booking chờ quay
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          {sourceCount >= 2 && (
+            <button
+              type="button"
+              id="btn-stage-source-ready"
+              onClick={() => onHotspotClick('open_source_library')}
+              className="rounded-full border border-[#46B94E] bg-[#EDF9EE]/95 px-2 py-1 text-[10px] font-extrabold text-[#247A2B] shadow-xs"
+            >
+              💾 {sourceCount} Source · Dựng ▶
+            </button>
+          )}
+          {runState.acceptedBookingOffers.length > 0 && (
+            <button
+              type="button"
+              id="btn-stage-booking-reminder"
+              onClick={() => onHotspotClick('open_source_library')}
+              className="rounded-full border border-[#D89B62] bg-[#FFF8EB]/95 px-2 py-1 text-[10px] font-extrabold text-[#9B5C1B] shadow-xs"
+            >
+              💼 {runState.acceptedBookingOffers.length} QC
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Scene Canvas */}
       {viewMode === 'dollhouse' ? (
-        <div className="relative h-full min-h-[300px] w-full flex-1 select-none">
+        <div className="relative h-full min-h-[280px] w-full flex-1 select-none">
           <img
             src={DOLLHOUSE_MAP_ASSET}
             alt="Bản đồ căn phòng Top-down Dollhouse"
@@ -143,42 +150,37 @@ export function DollhouseStage({
           />
 
           {/* 5 Interactive Clickable Sims 4 Hotspots */}
-          {DOLLHOUSE_HOTSPOTS.map((spot) => {
-            const dimmed = spot.requiresAp && !hasAp;
-            return (
-              <button
-                key={spot.id}
-                type="button"
-                id={`hotspot-${spot.id}`}
-                onClick={() => onHotspotClick(spot.id)}
-                style={{ top: spot.top, left: spot.left }}
-                className={`hotspot-float group absolute z-10 flex flex-col items-center focus:outline-none ${
-                  dimmed ? 'opacity-80' : ''
-                }`}
+          {DOLLHOUSE_HOTSPOTS.map((spot) => (
+            <button
+              key={spot.id}
+              type="button"
+              id={`hotspot-${spot.id}`}
+              onClick={() => onHotspotClick(spot.id)}
+              style={{ top: spot.top, left: spot.left }}
+              className="hotspot-float group absolute z-10 flex flex-col items-center focus:outline-none"
+            >
+              <span
+                className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white shadow-md transition-transform group-hover:scale-110 group-active:scale-95"
+                style={{ backgroundColor: spot.accentColor }}
               >
+                <HotspotPinIcon className="h-5 w-5" />
+              </span>
+              <span className="mt-1 whitespace-nowrap rounded-xl border border-[#DCE4EE] bg-white/95 px-2 py-0.5 text-center shadow-md backdrop-blur-xs">
+                <span className="block text-[10px] font-extrabold leading-tight text-[#1A2B3C]">
+                  {spot.label}
+                </span>
                 <span
-                  className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white shadow-md transition-transform group-hover:scale-110 group-active:scale-95"
-                  style={{ backgroundColor: spot.accentColor }}
+                  className="block text-[9px] font-bold leading-tight"
+                  style={{ color: spot.accentColor }}
                 >
-                  <HotspotPinIcon className="h-5 w-5" />
+                  {spot.subLabel}
                 </span>
-                <span className="mt-1 whitespace-nowrap rounded-xl border border-[#DCE4EE] bg-white/95 px-2 py-0.5 text-center shadow-md backdrop-blur-xs">
-                  <span className="block text-[10px] font-extrabold leading-tight text-[#1A2B3C]">
-                    {spot.label}
-                  </span>
-                  <span
-                    className="block text-[9px] font-bold leading-tight"
-                    style={{ color: spot.accentColor }}
-                  >
-                    {spot.subLabel}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
+              </span>
+            </button>
+          ))}
         </div>
       ) : (
-        <div className="relative flex h-full min-h-[300px] w-full flex-1 flex-col justify-end">
+        <div className="relative flex h-full min-h-[280px] w-full flex-1 flex-col justify-end">
           <img
             src={studioImg}
             alt={currentEnvironment?.name ?? 'Phòng quay hiện tại'}
@@ -197,7 +199,7 @@ export function DollhouseStage({
               </h3>
               <p className="text-[11px] text-[#5A6E82]">
                 Chi phí thuê: ${runState.creator.finances.monthlyUpkeep}/tháng · Hồi +
-                {currentEnvironment?.monthlyEnergyRecovery ?? 28} Energy
+                {currentEnvironment?.monthlyEnergyRecovery ?? 28} Thể lực
               </p>
             </div>
 
@@ -205,10 +207,10 @@ export function DollhouseStage({
               <button
                 type="button"
                 id="btn-studio-produce"
-                onClick={() => onHotspotClick('produce_clip')}
+                onClick={() => onHotspotClick('film_source')}
                 className="sims-btn-green rounded-xl px-3 py-1.5 text-xs font-extrabold"
               >
-                🎬 Quay Clip
+                🎬 Quay Source
               </button>
               <button
                 type="button"

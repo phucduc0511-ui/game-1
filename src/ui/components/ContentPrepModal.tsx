@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { calculateSupplyCost, getProductionApCost } from '@core/index';
+import {
+  BALANCE,
+  calculateSupplyCost,
+  getProductionStaminaCost,
+} from '@core/index';
 import type {
   ContentDraftInput,
   GameAction,
@@ -22,6 +26,8 @@ interface ContentPrepModalProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
   readonly onDispatch: (action: GameAction) => void;
+  readonly onOpenSourceFilming: () => void;
+  readonly onOpenSourceLibrary: () => void;
   readonly onClose: () => void;
 }
 
@@ -29,10 +35,14 @@ export function ContentPrepModal({
   runState,
   catalog,
   onDispatch,
+  onOpenSourceFilming,
+  onOpenSourceLibrary,
   onClose,
 }: ContentPrepModalProps) {
-  const { creator, currentTrend, unlockedNiches, acceptedBookingOffers, actionPointsRemaining } =
-    runState;
+  const { creator, currentTrend, unlockedNiches, acceptedBookingOffers } = runState;
+  const stamina = creator.vitals.stamina ?? creator.vitals.energy;
+  const sourceCount = runState.sourceLibrary?.length ?? 0;
+  const maxStorage = catalog.config.maxSourceStorage ?? 12;
 
   const [platform, setPlatform] = useState<PlatformId>('tiktok');
   const [primaryNiche, setPrimaryNiche] = useState<NicheId>(
@@ -61,10 +71,10 @@ export function ContentPrepModal({
   });
 
   const currentDraft = buildDraft();
-  const apCost = getProductionApCost(scope);
+  const staminaCost = getProductionStaminaCost(scope);
+  const hungerCost = BALANCE.production.hungerCost[scope];
   const estSupplyCost = calculateSupplyCost(creator, currentDraft);
-  const canProduce =
-    actionPointsRemaining >= apCost && creator.finances.cash >= estSupplyCost;
+  const canProduce = stamina >= staminaCost && creator.finances.cash >= estSupplyCost;
 
   const primaryMastery = creator.nicheMastery[primaryNiche] ?? 0;
   const secondaryMastery = secondaryNiche ? creator.nicheMastery[secondaryNiche] ?? 0 : 0;
@@ -91,7 +101,7 @@ export function ContentPrepModal({
         <div className="flex items-center justify-between border-b border-[#E6EEF6] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#1D72C8]">
-              Chuẩn Bị Quay &amp; Dựng Clip Mới
+              Quay &amp; Dựng Clip Nhanh (1 Phiên)
             </h2>
             <p className="text-[11px] font-semibold text-[#5A6E82]">
               🔥 Trend tháng: <strong className="text-[#C95B3C]">{currentTrend.topicTitle}</strong>
@@ -104,6 +114,32 @@ export function ContentPrepModal({
             className="sims-btn-ghost rounded-xl px-2.5 py-1 text-xs font-bold"
           >
             Đóng
+          </button>
+        </div>
+
+        {/* Mode Switcher Strip */}
+        <div className="grid grid-cols-3 gap-1.5 border-b border-[#E6EEF6] bg-[#F4F7FA] px-3 py-2">
+          <button
+            type="button"
+            id="btn-prep-to-filming"
+            onClick={onOpenSourceFilming}
+            className="rounded-xl border border-[#DCE4EE] bg-white py-1.5 text-[11px] font-extrabold text-[#247A2B]"
+          >
+            🎬 Quay Source
+          </button>
+          <button
+            type="button"
+            id="btn-prep-to-storage"
+            onClick={onOpenSourceLibrary}
+            className="rounded-xl border border-[#DCE4EE] bg-white py-1.5 text-[11px] font-extrabold text-[#1D72C8]"
+          >
+            💾 Ổ Cứng ({sourceCount}/{maxStorage})
+          </button>
+          <button
+            type="button"
+            className="rounded-xl bg-[#2F7D95] py-1.5 text-[11px] font-extrabold text-white shadow-xs"
+          >
+            ⚡ Clip Nhanh
           </button>
         </div>
 
@@ -244,7 +280,7 @@ export function ContentPrepModal({
             </div>
           )}
 
-          {/* 3. Talent & Supply & Scope */}
+          {/* 3. Talent & Scope */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label
@@ -283,8 +319,12 @@ export function ContentPrepModal({
                 onChange={(e) => setScope(e.target.value as ProductionScope)}
                 className="w-full rounded-xl border border-[#CBD8E6] bg-[#F8FAFC] px-2.5 py-2 text-xs font-bold text-[#1A2B3C]"
               >
-                <option value="standard">Clip Thường (1 AP)</option>
-                <option value="ambitious">Dự Án Lớn (2 AP · +Chất lượng)</option>
+                <option value="standard">
+                  Clip Thường (-{BALANCE.production.staminaCost.standard} TL)
+                </option>
+                <option value="ambitious">
+                  Dự Án Lớn (-{BALANCE.production.staminaCost.ambitious} TL · +Chất lượng)
+                </option>
               </select>
             </div>
           </div>
@@ -293,7 +333,9 @@ export function ContentPrepModal({
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="font-extrabold text-[#1A2B3C]">3. Mức Đầu Tư Vật Tư</span>
-              <span className="font-bold text-[#C95B3C]">Chi phí ~${estSupplyCost}</span>
+              <span className="font-bold text-[#C95B3C]">
+                ${estSupplyCost} · -{staminaCost} TL · -{hungerCost} No
+              </span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {catalog.supplyOptions.map((opt) => {

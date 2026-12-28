@@ -5,11 +5,13 @@ import type {
   EditBlockCategory,
   EnvironmentTier,
   EquipmentSlot,
+  FilmingContext,
   NicheId,
   PlatformId,
   RelationshipId,
   RunEndReason,
   SkillId,
+  SourceRole,
   StartingBackgroundId,
 } from '@game-types/index';
 
@@ -119,7 +121,141 @@ export function HotspotPinIcon({ className = 'h-5 w-5' }: { readonly className?:
   );
 }
 
-export type HudStatKind = 'ap' | 'cash' | 'energy' | 'health' | 'stress';
+export const SOURCE_ROLE_META: Record<
+  SourceRole,
+  {
+    readonly label: string;
+    readonly shortCode: string;
+    readonly color: string;
+    readonly lightBg: string;
+    readonly border: string;
+    readonly hint: string;
+  }
+> = {
+  hook: {
+    label: 'Hook',
+    shortCode: 'HK',
+    color: '#C95B3C',
+    lightBg: '#FDF1ED',
+    border: '#E5A996',
+    hint: 'Đặt sát A-Roll, Audio hoặc Drama (+Viral)',
+  },
+  aroll: {
+    label: 'A-Roll',
+    shortCode: 'AR',
+    color: '#1D72C8',
+    lightBg: '#EBF3FC',
+    border: '#9FC4EA',
+    hint: 'Khung xương chính — ghép tốt với Hook, B-Roll, Audio & Booking',
+  },
+  broll: {
+    label: 'B-Roll',
+    shortCode: 'BR',
+    color: '#2F7D95',
+    lightBg: '#ECF6F9',
+    border: '#9BC7D5',
+    hint: 'Đặt cạnh A-Roll hoặc Ngoại cảnh để cộng điểm điện ảnh',
+  },
+  audio: {
+    label: 'Audio',
+    shortCode: 'AU',
+    color: '#3B5E82',
+    lightBg: '#EEF3F8',
+    border: '#A7BDD3',
+    hint: 'Đặt cạnh Hook (+8đ) hoặc A-Roll (+6đ)',
+  },
+  outdoor: {
+    label: 'Ngoại cảnh',
+    shortCode: 'NC',
+    color: '#46B94E',
+    lightBg: '#EDF9EE',
+    border: '#9FDAA3',
+    hint: 'Chất lượng cao — đặt cạnh B-Roll (+8đ điện ảnh)',
+  },
+  drama: {
+    label: 'Drama',
+    shortCode: 'DR',
+    color: '#9C3F25',
+    lightBg: '#FBEAE5',
+    border: '#D98C77',
+    hint: 'Chạm Hook bùng nổ Viral! Tuyệt đối tránh chạm Quảng cáo',
+  },
+  booking: {
+    label: 'Quảng cáo',
+    shortCode: 'QC',
+    color: '#A66E38',
+    lightBg: '#FCF5EC',
+    border: '#E2BA91',
+    hint: 'Đặt cạnh A-Roll (+4đ an toàn); tránh Hook (-7đ) & Drama (-12đ)',
+  },
+};
+
+export const FILMING_CONTEXT_META: Record<
+  FilmingContext,
+  {
+    readonly shortLabel: string;
+    readonly badgeColor: string;
+    readonly lightBg: string;
+    readonly miniGameShort: string;
+  }
+> = {
+  pc_desk: {
+    shortLabel: 'Bàn PC',
+    badgeColor: '#1D72C8',
+    lightBg: '#EBF3FC',
+    miniGameShort: 'Phản xạ Highlight',
+  },
+  studio_tripod: {
+    shortLabel: 'Tripod Studio',
+    badgeColor: '#2F7D95',
+    lightBg: '#ECF6F9',
+    miniGameShort: 'Giữ nhịp thoại',
+  },
+  kitchen: {
+    shortLabel: 'Góc Bếp',
+    badgeColor: '#C95B3C',
+    lightBg: '#FDF1ED',
+    miniGameShort: 'Canh nhiệt / lửa',
+  },
+  sofa: {
+    shortLabel: 'Sofa Tâm sự',
+    badgeColor: '#A66E38',
+    lightBg: '#FCF5EC',
+    miniGameShort: 'Gạt tạp âm',
+  },
+  outdoor_trip: {
+    shortLabel: 'Đi Ngoại Cảnh',
+    badgeColor: '#46B94E',
+    lightBg: '#EDF9EE',
+    miniGameShort: 'Bắt khoảnh khắc vàng',
+  },
+};
+
+export function PadlockIcon({ className = 'h-3.5 w-3.5' }: { readonly className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="5"
+        y="10.5"
+        width="14"
+        height="10.5"
+        rx="2.5"
+        fill="#D89B62"
+        stroke="#4D3016"
+        strokeWidth="2"
+      />
+      <path
+        d="M8.5 10.5V7.5C8.5 5.5 10 4 12 4C14 4 15.5 5.5 15.5 7.5V10.5"
+        stroke="#4D3016"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="15.5" r="1.4" fill="#4D3016" />
+    </svg>
+  );
+}
+
+export type HudStatKind = 'ap' | 'calendar' | 'cash' | 'energy' | 'hunger' | 'health' | 'stress';
 
 export function HudStatIcon({
   kind,
@@ -128,18 +264,29 @@ export function HudStatIcon({
   readonly kind: HudStatKind;
   readonly className?: string;
 }) {
-  if (kind === 'ap') {
+  if (kind === 'ap' || kind === 'calendar') {
     return (
       <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
         <circle cx="18" cy="18" r="15" fill="#E9F2FC" stroke="#1D72C8" strokeWidth="2" />
-        <circle cx="18" cy="18" r="9.5" fill="#FFFFFF" stroke="#1D72C8" strokeWidth="2" />
+        <rect
+          x="9.5"
+          y="11"
+          width="17"
+          height="15"
+          rx="3"
+          fill="#FFFFFF"
+          stroke="#1D72C8"
+          strokeWidth="2"
+        />
+        <path d="M9.5 15.5H26.5" stroke="#1D72C8" strokeWidth="2" />
         <path
-          d="M18 12.5V18L22 20.5"
+          d="M14 9V12.5M22 9V12.5"
           stroke="#1D72C8"
           strokeWidth="2.2"
           strokeLinecap="round"
-          strokeLinejoin="round"
         />
+        <rect x="13" y="18.5" width="3.5" height="3.5" rx="0.8" fill="#46B94E" />
+        <rect x="19.5" y="18.5" width="3.5" height="3.5" rx="0.8" fill="#D89B62" />
       </svg>
     );
   }
@@ -167,6 +314,26 @@ export function HudStatIcon({
           stroke="#1E4D22"
           strokeWidth="1.8"
           strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (kind === 'hunger') {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <circle cx="18" cy="18" r="15" fill="#FCF4EA" stroke="#D89B62" strokeWidth="2" />
+        <path
+          d="M9.5 17.5H26.5C26.5 22.2 22.7 25.5 18 25.5C13.3 25.5 9.5 22.2 9.5 17.5Z"
+          fill="#D89B62"
+          stroke="#4D3016"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M13 13.5C13 11.8 14.2 11.2 14.2 9.8M18 13.5C18 11.8 19.2 11.2 19.2 9.8M23 13.5C23 11.8 24.2 11.2 24.2 9.8"
+          stroke="#C95B3C"
+          strokeWidth="1.9"
+          strokeLinecap="round"
         />
       </svg>
     );
@@ -199,7 +366,7 @@ export function HudStatIcon({
   );
 }
 
-export type DockIconKind = 'dollhouse' | 'social' | 'produce' | 'shop' | 'log';
+export type DockIconKind = 'dollhouse' | 'social' | 'produce' | 'storage' | 'food' | 'shop' | 'log';
 
 export function DockSvgIcon({
   kind,
@@ -215,6 +382,32 @@ export function DockSvgIcon({
         <path d="M24 15L31.5 11V25L24 21V15Z" fill="#FFFFFF" />
         <circle cx="11.5" cy="15.5" r="2.2" fill="#46B94E" />
         <rect x="9.5" y="20" width="10" height="2.4" rx="1.2" fill="#46B94E" />
+      </svg>
+    );
+  }
+  if (kind === 'storage') {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="7" y="8" width="22" height="20" rx="3.5" fill="#FFFFFF" />
+        <rect x="10.5" y="11.5" width="15" height="6" rx="1.5" fill="#1D72C8" />
+        <rect x="10.5" y="20.5" width="9" height="3.5" rx="1.2" fill="#2F7D95" />
+        <circle cx="23.5" cy="22.2" r="2" fill="#46B94E" />
+      </svg>
+    );
+  }
+  if (kind === 'food') {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <path
+          d="M8 18H28C28 23.2 23.6 27 18 27C12.4 27 8 23.2 8 18Z"
+          fill="#FFFFFF"
+        />
+        <path
+          d="M12.5 14C12.5 12 13.8 11.4 13.8 9.8M18 14C18 12 19.3 11.4 19.3 9.8M23.5 14C23.5 12 24.8 11.4 24.8 9.8"
+          stroke="#FFFFFF"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+        />
       </svg>
     );
   }
@@ -275,12 +468,14 @@ export function DockSvgIcon({
 
 export function BlockTileGraphic({
   category,
+  role,
   className = 'h-full w-full',
 }: {
   readonly category: EditBlockCategory;
+  readonly role?: SourceRole;
   readonly className?: string;
 }) {
-  if (category === 'scene') {
+  if (role === 'drama') {
     return (
       <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
         <rect
@@ -289,43 +484,129 @@ export function BlockTileGraphic({
           width="58"
           height="58"
           rx="12"
-          fill="#C95B3C"
-          stroke="#4A251B"
+          fill="#9C3F25"
+          stroke="#4A1A0E"
           strokeWidth="2.5"
         />
         <path
-          d="M7 15C7 9.477 11.477 5 17 5H47C52.523 5 57 9.477 57 15V18C52 13 12 13 7 18V15Z"
-          fill="#E47E60"
-          opacity="0.75"
-        />
-        <rect
-          x="16"
-          y="21"
-          width="32"
-          height="24"
-          rx="4"
-          fill="#FFF7F0"
-          stroke="#4A251B"
-          strokeWidth="2"
-        />
-        <path d="M16 27H48" stroke="#4A251B" strokeWidth="2" />
-        <path
-          d="M22 21L19 27M30 21L27 27M38 21L35 27M45 21L42 27"
-          stroke="#C95B3C"
+          d="M32 14L47 45H17L32 14Z"
+          fill="#FFF4EA"
+          stroke="#4A1A0E"
           strokeWidth="2.2"
-          strokeLinecap="round"
+          strokeLinejoin="round"
         />
+        <path d="M32 25V34" stroke="#9C3F25" strokeWidth="3.2" strokeLinecap="round" />
+        <circle cx="32" cy="40" r="2.2" fill="#9C3F25" />
+      </svg>
+    );
+  }
+  if (role === 'outdoor') {
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect
+          x="3"
+          y="3"
+          width="58"
+          height="58"
+          rx="12"
+          fill="#46B94E"
+          stroke="#1D5421"
+          strokeWidth="2.5"
+        />
+        <circle cx="43" cy="21" r="6" fill="#F6D59E" stroke="#1D5421" strokeWidth="2" />
         <path
-          d="M29 31.5L38 36L29 40.5V31.5Z"
-          fill="#C95B3C"
-          stroke="#4A251B"
-          strokeWidth="1.5"
+          d="M12 45L26 26L36 39L42 32L52 45H12Z"
+          fill="#F5FBF5"
+          stroke="#1D5421"
+          strokeWidth="2"
           strokeLinejoin="round"
         />
       </svg>
     );
   }
-  if (category === 'effect') {
+  if (role === 'aroll') {
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect
+          x="3"
+          y="3"
+          width="58"
+          height="58"
+          rx="12"
+          fill="#1D72C8"
+          stroke="#0F355E"
+          strokeWidth="2.5"
+        />
+        <rect
+          x="14"
+          y="20"
+          width="26"
+          height="24"
+          rx="4"
+          fill="#FFFFFF"
+          stroke="#0F355E"
+          strokeWidth="2"
+        />
+        <path
+          d="M40 27L51 21V43L40 37V27Z"
+          fill="#E5F1FC"
+          stroke="#0F355E"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        <circle cx="24" cy="32" r="4" fill="#1D72C8" />
+      </svg>
+    );
+  }
+  if (role === 'booking' || category === 'booking') {
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect
+          x="3"
+          y="3"
+          width="58"
+          height="58"
+          rx="12"
+          fill="#D89B62"
+          stroke="#4D3016"
+          strokeWidth="2.5"
+        />
+        <circle cx="32" cy="32" r="15" fill="#FFF8EE" stroke="#4D3016" strokeWidth="2" />
+        <path
+          d="M32 21V43M36.5 26.5C36.5 24.5 34.6 23.5 32 23.5C29.3 23.5 27.5 24.8 27.5 27C27.5 29.3 29.5 30.2 32 31C34.8 31.9 37 33 37 35.8C37 38.4 34.9 40 32 40C29.1 40 27 38.6 27 36.4"
+          stroke="#B66A25"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (role === 'audio' || category === 'music') {
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect
+          x="3"
+          y="3"
+          width="58"
+          height="58"
+          rx="12"
+          fill="#3B5E82"
+          stroke="#1B2F44"
+          strokeWidth="2.5"
+        />
+        <path
+          d="M27 41V22L43 18V37"
+          stroke="#FFFFFF"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="23" cy="41.5" r="5" fill="#FFFFFF" stroke="#1B2F44" strokeWidth="2" />
+        <circle cx="39" cy="37.5" r="5" fill="#FFFFFF" stroke="#1B2F44" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (role === 'broll' || category === 'effect') {
     return (
       <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
         <rect
@@ -339,11 +620,6 @@ export function BlockTileGraphic({
           strokeWidth="2.5"
         />
         <path
-          d="M7 15C7 9.477 11.477 5 17 5H47C52.523 5 57 9.477 57 15V18C52 13 12 13 7 18V15Z"
-          fill="#5CA4BA"
-          opacity="0.75"
-        />
-        <path
           d="M32 16L35.8 27.2L47 31L35.8 34.8L32 46L28.2 34.8L17 31L28.2 27.2L32 16Z"
           fill="#FFFDF7"
           stroke="#153742"
@@ -354,36 +630,7 @@ export function BlockTileGraphic({
       </svg>
     );
   }
-  if (category === 'music') {
-    return (
-      <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-        <rect
-          x="3"
-          y="3"
-          width="58"
-          height="58"
-          rx="12"
-          fill="#1D72C8"
-          stroke="#0F355E"
-          strokeWidth="2.5"
-        />
-        <path
-          d="M7 15C7 9.477 11.477 5 17 5H47C52.523 5 57 9.477 57 15V18C52 13 12 13 7 18V15Z"
-          fill="#549BE3"
-          opacity="0.75"
-        />
-        <path
-          d="M27 41V22L43 18V37"
-          stroke="#FFFFFF"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="23" cy="41.5" r="5" fill="#FFFFFF" stroke="#0F355E" strokeWidth="2" />
-        <circle cx="39" cy="37.5" r="5" fill="#FFFFFF" stroke="#0F355E" strokeWidth="2" />
-      </svg>
-    );
-  }
+  // Hook or default scene
   return (
     <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
       <rect
@@ -392,21 +639,33 @@ export function BlockTileGraphic({
         width="58"
         height="58"
         rx="12"
-        fill="#D89B62"
-        stroke="#4D3016"
+        fill="#C95B3C"
+        stroke="#4A251B"
         strokeWidth="2.5"
       />
-      <path
-        d="M7 15C7 9.477 11.477 5 17 5H47C52.523 5 57 9.477 57 15V18C52 13 12 13 7 18V15Z"
-        fill="#F0BA87"
-        opacity="0.8"
+      <rect
+        x="16"
+        y="21"
+        width="32"
+        height="24"
+        rx="4"
+        fill="#FFF7F0"
+        stroke="#4A251B"
+        strokeWidth="2"
       />
-      <circle cx="32" cy="32" r="15" fill="#FFF8EE" stroke="#4D3016" strokeWidth="2" />
+      <path d="M16 27H48" stroke="#4A251B" strokeWidth="2" />
       <path
-        d="M32 21V43M36.5 26.5C36.5 24.5 34.6 23.5 32 23.5C29.3 23.5 27.5 24.8 27.5 27C27.5 29.3 29.5 30.2 32 31C34.8 31.9 37 33 37 35.8C37 38.4 34.9 40 32 40C29.1 40 27 38.6 27 36.4"
-        stroke="#B66A25"
-        strokeWidth="2.6"
+        d="M22 21L19 27M30 21L27 27M38 21L35 27M45 21L42 27"
+        stroke="#C95B3C"
+        strokeWidth="2.2"
         strokeLinecap="round"
+      />
+      <path
+        d="M29 31.5L38 36L29 40.5V31.5Z"
+        fill="#C95B3C"
+        stroke="#4A251B"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
       />
     </svg>
   );
@@ -475,14 +734,23 @@ export function resolveCreatorMood(
   readonly pillBg: string;
   readonly pillText: string;
 } {
+  const stamina = creator.vitals.stamina ?? creator.vitals.energy;
+  const hunger = creator.vitals.hunger ?? 80;
+
   if (
     creator.vitals.stress >= 70 ||
-    creator.vitals.energy <= 25 ||
+    stamina <= 25 ||
+    hunger < 20 ||
     creator.vitals.health <= 30
   ) {
     return {
       mood: 'burnout',
-      label: creator.vitals.stress >= 82 ? 'Sắp Burnout!' : 'Mệt mỏi',
+      label:
+        creator.vitals.stress >= 82
+          ? 'Sắp Burnout!'
+          : hunger < 20
+            ? 'Đói lả!'
+            : 'Mệt mỏi',
       ringColor: '#C95B3C',
       pillBg: '#FCECE7',
       pillText: '#A83F23',
@@ -490,7 +758,7 @@ export function resolveCreatorMood(
   }
 
   if (
-    (creator.vitals.energy >= 68 && creator.vitals.stress <= 38) ||
+    (stamina >= 68 && hunger >= 45 && creator.vitals.stress <= 38) ||
     (recentClip && (recentClip.isViral || recentClip.grade === 'S' || recentClip.grade === 'SS'))
   ) {
     return {

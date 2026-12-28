@@ -16,6 +16,7 @@ interface LifeSocialPanelProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
   readonly onDispatch: (action: GameAction) => void;
+  readonly onOpenMealModal: () => void;
   readonly onClose: () => void;
 }
 
@@ -23,9 +24,16 @@ export function LifeSocialPanel({
   runState,
   catalog,
   onDispatch,
+  onOpenMealModal,
   onClose,
 }: LifeSocialPanelProps) {
-  const { creator, currentMonth, actionPointsRemaining } = runState;
+  const { creator, currentMonth } = runState;
+  const currentDay = runState.currentDay ?? 1;
+  const daysPerMonth = catalog.config.daysPerMonth ?? BALANCE.dayCycle.daysPerMonth;
+  const stamina = creator.vitals.stamina ?? creator.vitals.energy;
+  const hunger = creator.vitals.hunger ?? BALANCE.dayCycle.initialHunger;
+  const pantryCount = Object.values(creator.foodInventory ?? {}).reduce((s, n) => s + n, 0);
+
   const canRetire = currentMonth >= catalog.config.minRetireMonth;
   const isMilestoneReached = currentMonth >= catalog.config.careerMilestoneMonths;
   const canStudentQuitEarly = currentMonth >= BALANCE.life.studentEarlyQuitMonth;
@@ -33,20 +41,23 @@ export function LifeSocialPanel({
   const wellnessRest = REST_OPTIONS.find((r) => r.id === 'wellness_day') ?? REST_OPTIONS[1]!;
   const nextFamilyLoanAmount = getFamilyLoanAmount(creator.finances.familyLoansUsed);
 
+  const bgDef = catalog.backgrounds.find((b) => b.id === creator.background);
+  const reservedStamina = bgDef?.reservedStaminaPerDay ?? 0;
+
   const employmentBadge =
     creator.employmentStatus === 'student'
       ? {
           title: 'Sinh viên Đại học (Đang đi học)',
-          desc: `Tốn 1 AP học tập mỗi tháng, tự tốt nghiệp sau Tháng 36. Đang được giảm 25% học phí Kỹ năng.`,
+          desc: `Trừ ${reservedStamina} Thể lực đi học mỗi sáng khi ngủ qua ngày, tự tốt nghiệp sau Tháng 36. Đang giảm 25% học phí Kỹ năng.`,
         }
       : creator.employmentStatus === 'office_worker'
         ? {
             title: 'Nhân viên Văn phòng (8 tiếng/ngày)',
-            desc: `Nhận lương cứng +$${creator.finances.monthlySalary}/tháng nhưng chiếm 1 AP & +6 Stress/tháng.`,
+            desc: `Lương cứng +$${creator.finances.monthlySalary}/tháng nhưng trừ ${reservedStamina} Thể lực hồi mỗi sáng & +6 Stress/tháng.`,
           }
         : {
             title: 'Content Creator Toàn Thời Gian (Full-time)',
-            desc: 'Sở hữu trọn vẹn 3 AP mỗi tháng để tự do sản xuất nội dung và phát triển kênh.',
+            desc: 'Hồi toàn bộ Thể lực sau mỗi giấc ngủ để tự do đi quay Source, dựng clip và phát triển kênh.',
           };
 
   return (
@@ -58,8 +69,9 @@ export function LifeSocialPanel({
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#1D72C8]">
               Đời Sống, Công Việc &amp; Quan Hệ Xã Hội
             </h2>
-            <p className="text-[11px] text-[#5A6E82]">
-              Còn {actionPointsRemaining} AP khả dụng trong tháng này
+            <p className="text-[11px] font-semibold text-[#5A6E82]">
+              Thể lực {Math.round(stamina)}/100 · Độ no {Math.round(hunger)}/100 · Ngày {currentDay}/
+              {daysPerMonth}
             </p>
           </div>
           <button
@@ -73,6 +85,38 @@ export function LifeSocialPanel({
         </div>
 
         <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
+          {/* Quick Food & Sleep Row */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              id="btn-life-open-meals"
+              onClick={onOpenMealModal}
+              className="sims-btn-warm flex flex-col items-start rounded-xl p-2.5 text-left"
+            >
+              <span className="text-xs font-extrabold">🍜 Ăn Uống / Mua Đồ</span>
+              <span className="mt-0.5 text-[10px] font-bold opacity-90">
+                Độ no {Math.round(hunger)}/100 · Tủ có {pantryCount} phần
+              </span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-life-sleep-day"
+              onClick={() => {
+                onDispatch({ type: 'SLEEP_NEXT_DAY' });
+                onClose();
+              }}
+              className="sims-btn-blue flex flex-col items-start rounded-xl p-2.5 text-left"
+            >
+              <span className="text-xs font-extrabold">
+                🌙 {currentDay >= daysPerMonth ? 'Ngủ & Chốt Tháng' : 'Đi Ngủ (Qua Ngày)'}
+              </span>
+              <span className="mt-0.5 text-[10px] font-bold opacity-90">
+                Hồi Thể lực · -{BALANCE.dayCycle.sleepHungerDrop} Độ no
+              </span>
+            </button>
+          </div>
+
           {/* 1. Career / Day Job Status */}
           <section className="sims-panel-soft p-3">
             <div className="text-xs font-extrabold text-[#1A2B3C]">{employmentBadge.title}</div>
@@ -89,9 +133,9 @@ export function LifeSocialPanel({
               >
                 {creator.employmentStatus === 'student'
                   ? canStudentQuitEarly
-                    ? 'Bảo lưu / Nghỉ sớm sang Creator Full-time (0 AP)'
+                    ? 'Bảo lưu / Nghỉ sớm sang Creator Full-time'
                     : `🔒 Bảo lưu sang Full-time (Mở từ Tháng ${BALANCE.life.studentEarlyQuitMonth})`
-                  : 'Nộp đơn Nghỉ việc sang Creator Full-time (0 AP)'}
+                  : 'Nộp đơn Nghỉ việc sang Creator Full-time'}
               </button>
             )}
           </section>
@@ -105,7 +149,6 @@ export function LifeSocialPanel({
               <button
                 type="button"
                 id="btn-rest-basic"
-                disabled={actionPointsRemaining < basicRest.apCost}
                 onClick={() =>
                   onDispatch({ type: 'REST', payload: { option: 'basic_rest' } })
                 }
@@ -113,17 +156,15 @@ export function LifeSocialPanel({
               >
                 <span className="text-xs font-extrabold text-[#1D72C8]">🛏️ Ngủ Bù Ở Trọ</span>
                 <span className="mt-0.5 text-[10px] font-semibold text-[#5A6E82]">
-                  {basicRest.apCost} AP · Miễn phí · Hồi Energy &amp; giảm Stress
+                  Miễn phí · +{basicRest.energyDelta} Thể lực · +{basicRest.healthDelta} HP ·{' '}
+                  {basicRest.stressDelta} Stress · -{BALANCE.dayCycle.restHungerCost} No
                 </span>
               </button>
 
               <button
                 type="button"
                 id="btn-rest-wellness"
-                disabled={
-                  actionPointsRemaining < wellnessRest.apCost ||
-                  creator.finances.cash < wellnessRest.cashCost
-                }
+                disabled={creator.finances.cash < wellnessRest.cashCost}
                 onClick={() =>
                   onDispatch({ type: 'REST', payload: { option: 'wellness_day' } })
                 }
@@ -131,7 +172,8 @@ export function LifeSocialPanel({
               >
                 <span className="text-xs font-extrabold text-[#46B94E]">🌿 Ngày Chữa Lành</span>
                 <span className="mt-0.5 text-[10px] font-semibold text-[#5A6E82]">
-                  {wellnessRest.apCost} AP · ${wellnessRest.cashCost} · Hồi mạnh Sức khỏe &amp; Tinh thần
+                  ${wellnessRest.cashCost} · +{wellnessRest.energyDelta} Thể lực · +
+                  {wellnessRest.healthDelta} HP · {wellnessRest.stressDelta} Stress
                 </span>
               </button>
             </div>
@@ -139,12 +181,15 @@ export function LifeSocialPanel({
             <button
               type="button"
               id="btn-side-gig"
-              disabled={actionPointsRemaining < SIDE_GIG.apCost}
+              disabled={stamina < BALANCE.dayCycle.sideGigStaminaCost}
               onClick={() => onDispatch({ type: 'SIDE_GIG' })}
               className="sims-btn-warm flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-extrabold"
             >
-              <span>💼 {SIDE_GIG.label} ({SIDE_GIG.apCost} AP)</span>
-              <span>+${SIDE_GIG.payout} Tiền mặt</span>
+              <span>
+                💼 {SIDE_GIG.label} (-{BALANCE.dayCycle.sideGigStaminaCost} Thể lực · -
+                {BALANCE.dayCycle.sideGigHungerCost} No)
+              </span>
+              <span>+${SIDE_GIG.payout}</span>
             </button>
           </section>
 
@@ -158,6 +203,8 @@ export function LifeSocialPanel({
                 const meta = RELATIONSHIP_LABELS[relId];
                 const score = creator.relationships[relId];
                 const actionDef = catalog.socialActions.find((a) => a.relationship === relId);
+                const socialStamina = BALANCE.dayCycle.socialStaminaCost;
+                const socialHunger = BALANCE.dayCycle.socialHungerCost;
                 return (
                   <div key={relId} className="sims-panel-soft p-3">
                     <div className="flex items-center justify-between gap-2">
@@ -184,7 +231,7 @@ export function LifeSocialPanel({
                         type="button"
                         id={`btn-socialize-${relId}`}
                         disabled={
-                          actionPointsRemaining < (actionDef?.apCost ?? 1) ||
+                          stamina < socialStamina ||
                           creator.finances.cash < (actionDef?.cashCost ?? 0)
                         }
                         onClick={() =>
@@ -192,8 +239,8 @@ export function LifeSocialPanel({
                         }
                         className="sims-btn-blue flex-1 rounded-xl px-3 py-1.5 text-[11px] font-bold"
                       >
-                        {actionDef?.label ?? 'Dành thời gian'} ({actionDef?.apCost ?? 1} AP · $
-                        {actionDef?.cashCost ?? 0})
+                        {actionDef?.label ?? 'Dành thời gian'} (-{socialStamina} TL · -
+                        {socialHunger} No · ${actionDef?.cashCost ?? 0})
                       </button>
 
                       {relId === 'family' && (
@@ -225,7 +272,7 @@ export function LifeSocialPanel({
               className="sims-btn-ghost w-full rounded-xl py-2.5 text-xs font-extrabold text-[#2F7D95]"
             >
               {isMilestoneReached
-                ? '🏆 Giải Nghệ & Truyền Nghề (Đã mở Thưởng Lớn Mốc 5 Năm!)'
+                ? `🏆 Giải Nghệ & Truyền Nghề (Đã vượt mốc ${catalog.config.careerMilestoneMonths} tháng!)`
                 : canRetire
                   ? '🎓 Giải Nghệ & Truyền Nghề Sớm (Tổng kết Điểm Di Sản)'
                   : `🔒 Giải Nghệ & Truyền Nghề (Mở từ Tháng ${catalog.config.minRetireMonth})`}

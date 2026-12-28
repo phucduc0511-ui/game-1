@@ -6,6 +6,7 @@ import type {
   TimingBarChallenge,
 } from '@game-types/index';
 import {
+  FILMING_CONTEXT_META,
   NICHE_VISUAL_META,
   PlatformBadge,
   STUDIO_SCENE_BY_TIER,
@@ -43,8 +44,13 @@ export function FilmingMiniGame({
             <PlatformBadge platform={session.draft.platform} />
           </div>
           <div className="absolute bottom-2.5 left-3 right-3 text-white">
-            <div className="text-xs font-semibold opacity-90">
-              Chủ đề: {NICHE_VISUAL_META[session.draft.primaryNiche].shortName}
+            <div className="flex items-center gap-1.5 text-xs font-semibold opacity-95">
+              <span>Chủ đề: {NICHE_VISUAL_META[session.draft.primaryNiche].shortName}</span>
+              {session.filmingContext && (
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                  {FILMING_CONTEXT_META[session.filmingContext].shortLabel}
+                </span>
+              )}
             </div>
             <h2 className="text-sm font-extrabold">{challenge.title}</h2>
           </div>
@@ -67,25 +73,45 @@ export function FilmingMiniGame({
               {challenge.prompt}
             </p>
             <div className="space-y-2">
-              {challenge.options.map((opt, index) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  id={`btn-incident-opt-${index}`}
-                  onClick={() =>
-                    onDispatch({
-                      type: 'SUBMIT_FILMING',
-                      payload: { kind: 'studio_incident', optionId: opt.id },
-                    })
-                  }
-                  className="sims-btn-ghost flex w-full flex-col items-start rounded-xl p-3 text-left"
-                >
-                  <span className="text-xs font-extrabold text-[#1D72C8]">{opt.label}</span>
-                  <span className="mt-0.5 text-[11px] font-semibold text-[#2E8535]">
-                    {opt.hint}
-                  </span>
-                </button>
-              ))}
+              {challenge.options.map((opt, index) => {
+                const isDrama = Boolean(opt.filmAsDrama);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    id={`btn-incident-opt-${index}`}
+                    onClick={() =>
+                      onDispatch({
+                        type: 'SUBMIT_FILMING',
+                        payload: { kind: 'studio_incident', optionId: opt.id },
+                      })
+                    }
+                    className={`flex w-full flex-col items-start rounded-xl p-3 text-left ${
+                      isDrama ? 'sims-btn-brick' : 'sims-btn-ghost'
+                    }`}
+                  >
+                    {isDrama && (
+                      <span className="mb-1 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">
+                        🎬 Quay luôn làm hậu trường · Lưu Source Drama!
+                      </span>
+                    )}
+                    <span
+                      className={`text-xs font-extrabold ${
+                        isDrama ? 'text-white' : 'text-[#1D72C8]'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[11px] font-semibold ${
+                        isDrama ? 'text-white/90' : 'text-[#2E8535]'
+                      }`}
+                    >
+                      {opt.hint}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

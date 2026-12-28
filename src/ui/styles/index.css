@@ -194,6 +194,38 @@ body {
   animation: line-complete-pulse 1.6s ease-in-out infinite;
 }
 
+/* Sprint 2A Block-Edit Adjacency Visual Feedback (Flat Matte Comic, No Neon) */
+.grid-cell-combo {
+  box-shadow: inset 0 0 0 2.5px #46b94e;
+}
+
+.grid-cell-conflict {
+  box-shadow: inset 0 0 0 2.5px #c95b3c;
+}
+
+.sims-btn-brick {
+  background: linear-gradient(180deg, #d76b4c 0%, #c95b3c 100%);
+  color: #ffffff;
+  border: 1px solid #9c3f25;
+  box-shadow: 0 3px 0 var(--comic-brick-dark);
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.sims-btn-brick:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.sims-btn-brick:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--comic-brick-dark);
+}
+
+.sims-btn-brick:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 /* Clean Thin Scrollbars */
 ::-webkit-scrollbar {
   width: 5px;

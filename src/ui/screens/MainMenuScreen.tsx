@@ -100,7 +100,7 @@ export function MainMenuScreen({
               />
               <div className="text-white">
                 <span className="inline-block rounded-full bg-[#46B94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
-                  5–8 Năm Sự Nghiệp
+                  {catalog.config.maxYears ?? 5} Năm · {catalog.config.daysPerMonth ?? 28} Ngày/Tháng
                 </span>
                 <p className="mt-0.5 text-sm font-bold leading-snug">
                   Từ phòng trọ nhỏ đến Studio đỉnh cao
@@ -120,12 +120,14 @@ export function MainMenuScreen({
                 Đang lưu dở · Kiếp #{existingRun.runNumber}
               </div>
               <div className="truncate text-sm font-extrabold text-[#1A2B3C]">
-                {existingRun.creator.name} · {formatCareerDate(existingRun.currentMonth).label}
+                {existingRun.creator.name} ·{' '}
+                {formatCareerDate(existingRun.currentMonth, existingRun.currentDay ?? 1).label}
               </div>
               <div className="mt-0.5 text-xs text-[#5A6E82]">
                 ${existingRun.creator.finances.cash.toLocaleString('vi-VN')} ·{' '}
-                {formatCompactNumber(existingRun.creator.channel.totalSubscribers)} Sub ·{' '}
-                {existingRun.actionPointsRemaining} AP
+                {formatCompactNumber(existingRun.creator.channel.totalSubscribers)} Sub · Thể lực{' '}
+                {Math.round(existingRun.creator.vitals.stamina ?? existingRun.creator.vitals.energy)}
+                /100
               </div>
             </div>
             <button
@@ -178,12 +180,14 @@ export function MainMenuScreen({
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-xs font-bold text-[#1A2B3C]">1. Hoàn Cảnh Xuất Phát</span>
-            <span className="text-[11px] text-[#5A6E82]">Ảnh hưởng AP &amp; thu nhập đầu kiếp</span>
+            <span className="text-[11px] text-[#5A6E82]">
+              Ảnh hưởng Thể lực mỗi ngày &amp; thu nhập
+            </span>
           </div>
           <div className="grid grid-cols-1 gap-2">
             {catalog.backgrounds.map((bg) => {
               const active = background === bg.id;
-              const freeAp = catalog.config.actionPointsPerMonth - bg.reservedApPerMonth;
+              const reserved = bg.reservedStaminaPerDay ?? 0;
               return (
                 <button
                   key={bg.id}
@@ -199,8 +203,8 @@ export function MainMenuScreen({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-[#1A2B3C]">{bg.name}</span>
                     <div className="flex items-center gap-1.5">
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#1D72C8] border border-[#CFE0F0]">
-                        {freeAp} AP/tháng
+                      <span className="rounded-full border border-[#CFE0F0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#1D72C8]">
+                        {reserved > 0 ? `-${reserved} TL/ngày` : '100% Thể lực'}
                       </span>
                       {bg.monthlySalary > 0 && (
                         <span className="rounded-full bg-[#E9F8EA] px-2 py-0.5 text-[10px] font-bold text-[#277D2E]">

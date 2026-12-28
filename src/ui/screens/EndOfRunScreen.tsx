@@ -21,9 +21,9 @@ const END_REASON_META: Record<
   { readonly badge: string; readonly title: string; readonly desc: string; readonly accentBg: string }
 > = {
   career_completed: {
-    badge: '🏆 Huyền Thoại 8 Năm',
+    badge: '🏆 Huyền Thoại 5 Năm',
     title: 'Hoàn Thành Trọn Vẹn Sự Nghiệp!',
-    desc: 'Bạn đã trụ vững suốt 96 tháng thăng trầm và trở thành tượng đài Content Creator truyền cảm hứng.',
+    desc: 'Bạn đã trụ vững suốt 5 năm (60 tháng) thăng trầm và trở thành tượng đài Content Creator truyền cảm hứng.',
     accentBg: '#46B94E',
   },
   retired_early: {

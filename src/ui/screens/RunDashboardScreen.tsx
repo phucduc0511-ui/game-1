@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BALANCE } from '@core/index';
 import type {
   ContentPerformanceResult,
   EditBlock,
@@ -20,6 +21,7 @@ import { EditGridMiniGame } from '@ui/components/EditGridMiniGame';
 import { EventAndBookingModal } from '@ui/components/EventAndBookingModal';
 import { FilmingMiniGame } from '@ui/components/FilmingMiniGame';
 import { LifeSocialPanel } from '@ui/components/LifeSocialPanel';
+import { MealMenuModal } from '@ui/components/MealMenuModal';
 import { MonthlyLogFeed } from '@ui/components/MonthlyLogFeed';
 import {
   DockSvgIcon,
@@ -29,12 +31,17 @@ import {
   PlatformBadge,
   formatCompactNumber,
 } from '@ui/components/SimsIcon';
+import { SourceFilmingModal } from '@ui/components/SourceFilmingModal';
+import { SourceLibraryModal } from '@ui/components/SourceLibraryModal';
 import { BottomAvatarVitalsCluster, TopStatusHud } from '@ui/components/StatusHud';
 import { UpgradeShopModal, type UpgradeShopTab } from '@ui/components/UpgradeShopModal';
 
 type ActiveModalSheet =
   | null
+  | 'source_filming'
+  | 'source_library'
   | 'content_prep'
+  | 'meal_menu'
   | 'life_social'
   | 'upgrade_equipment'
   | 'upgrade_courses'
@@ -71,11 +78,19 @@ export function RunDashboardScreen({
   const currentEnvironment = catalog.environments.find(
     (e) => e.tier === runState.creator.environmentTier,
   );
+  const currentDay = runState.currentDay ?? 1;
+  const daysPerMonth = catalog.config.daysPerMonth ?? BALANCE.dayCycle.daysPerMonth;
+  const stamina = runState.creator.vitals.stamina ?? runState.creator.vitals.energy;
+  const sourceCount = runState.sourceLibrary?.length ?? 0;
+  const isMonthEndDay = currentDay >= daysPerMonth;
 
   const handleHotspot = (hotspot: HotspotActionId) => {
     switch (hotspot) {
-      case 'produce_clip':
-        setOpenSheet('content_prep');
+      case 'film_source':
+        setOpenSheet('source_filming');
+        break;
+      case 'open_source_library':
+        setOpenSheet('source_library');
         break;
       case 'open_gear_shop':
         setOpenSheet('upgrade_equipment');
@@ -83,12 +98,8 @@ export function RunDashboardScreen({
       case 'open_course_shop':
         setOpenSheet('upgrade_courses');
         break;
-      case 'quick_rest':
-        if (runState.actionPointsRemaining >= 1) {
-          onDispatch({ type: 'REST', payload: { option: 'basic_rest' } });
-        } else {
-          setOpenSheet('life_social');
-        }
+      case 'open_meals':
+        setOpenSheet('meal_menu');
         break;
       case 'open_social':
         setOpenSheet('life_social');
@@ -101,12 +112,13 @@ export function RunDashboardScreen({
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F4F7FA]">
-      {/* 1. Edge-Pinned Top Status HUD */}
+      {/* 1. Edge-Pinned Top Status HUD (Năm X/5 · Tháng Y · Ngày Z/28 + Monetization + Food) */}
       <TopStatusHud
         runState={runState}
         catalog={catalog}
         onBackToMenu={onBackToMenu}
         onOpenChannelSheet={() => setOpenSheet('channel_logs')}
+        onOpenMealModal={() => setOpenSheet('meal_menu')}
       />
 
       {/* 2. Spacious Center Interactive Stage (Dollhouse Hotspots / Studio Tier 0-3) */}
@@ -119,28 +131,20 @@ export function RunDashboardScreen({
           onHotspotClick={handleHotspot}
         />
 
-        {/* 3. Edge-Pinned Sims 4 Avatar Portrait & Vitals Cluster */}
+        {/* 3. Edge-Pinned Sims 4 Avatar Portrait & 4 Need Bars (Thể lực, Độ no, Sức khỏe, Stress) */}
         <BottomAvatarVitalsCluster
           runState={runState}
           latestClip={latestPublishedClip}
           onOpenLifePanel={() => setOpenSheet('life_social')}
+          onOpenMealModal={() => setOpenSheet('meal_menu')}
         />
       </main>
 
-      {/* 4. Sims 4 Circular Icon Action Dock + End Month CTA */}
+      {/* 4. Sims 4 Circular Icon Action Dock + Đi Ngủ (Qua Ngày) CTA */}
       <footer className="z-20 border-t border-[#DCE4EE] bg-white px-2.5 pb-3 pt-2 shadow-[0_-4px_14px_rgba(24,50,78,0.06)]">
         <div className="flex items-center justify-between gap-1.5">
           {/* Circular Sims 4 Menu Buttons */}
           <div className="flex items-center gap-1.5">
-            <DockCircleButton
-              id="dock-btn-view"
-              iconKind="dollhouse"
-              label="Góc nhìn"
-              bg="#1D72C8"
-              onClick={() =>
-                setViewMode((prev) => (prev === 'dollhouse' ? 'studio' : 'dollhouse'))
-              }
-            />
             <DockCircleButton
               id="dock-btn-social"
               iconKind="social"
@@ -149,12 +153,20 @@ export function RunDashboardScreen({
               onClick={() => setOpenSheet('life_social')}
             />
             <DockCircleButton
+              id="dock-btn-storage"
+              iconKind="storage"
+              label="Ổ cứng"
+              bg="#1D72C8"
+              badge={sourceCount > 0 ? String(sourceCount) : undefined}
+              onClick={() => setOpenSheet('source_library')}
+            />
+            <DockCircleButton
               id="dock-btn-produce"
               iconKind="produce"
-              label="Quay Clip"
+              label="Quay Source"
               bg="#46B94E"
               hero
-              onClick={() => setOpenSheet('content_prep')}
+              onClick={() => setOpenSheet('source_filming')}
             />
             <DockCircleButton
               id="dock-btn-shop"
@@ -172,23 +184,57 @@ export function RunDashboardScreen({
             />
           </div>
 
-          {/* Next Month Turn Button */}
+          {/* Sleep / Next Day CTA */}
           <button
             type="button"
-            id="btn-end-month"
-            onClick={() => onDispatch({ type: 'END_MONTH' })}
+            id="btn-sleep-next-day"
+            onClick={() => onDispatch({ type: 'SLEEP_NEXT_DAY' })}
             className={`${
-              runState.actionPointsRemaining === 0 ? 'sims-btn-green' : 'sims-btn-blue'
-            } shrink-0 rounded-2xl px-2.5 py-2.5 text-[11px] font-extrabold uppercase tracking-wide`}
+              stamina <= 25 || isMonthEndDay ? 'sims-btn-green' : 'sims-btn-blue'
+            } shrink-0 rounded-2xl px-2.5 py-2.5 text-[10.5px] font-extrabold uppercase tracking-wide leading-tight`}
+            title={`Đi ngủ sang Ngày ${isMonthEndDay ? '1 tháng sau (Chốt tháng)' : currentDay + 1}`}
           >
-            Qua Tháng ▶
+            {isMonthEndDay ? 'Chốt Tháng ▶' : '🌙 Đi Ngủ ▶'}
           </button>
         </div>
       </footer>
 
       {/* Active Sheets */}
+      {openSheet === 'source_filming' && (
+        <SourceFilmingModal
+          runState={runState}
+          catalog={catalog}
+          onDispatch={onDispatch}
+          onOpenStorage={() => setOpenSheet('source_library')}
+          onOpenQuickClip={() => setOpenSheet('content_prep')}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
+      {openSheet === 'source_library' && (
+        <SourceLibraryModal
+          runState={runState}
+          catalog={catalog}
+          onDispatch={onDispatch}
+          onOpenFilming={() => setOpenSheet('source_filming')}
+          onOpenQuickClip={() => setOpenSheet('content_prep')}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
       {openSheet === 'content_prep' && (
         <ContentPrepModal
+          runState={runState}
+          catalog={catalog}
+          onDispatch={onDispatch}
+          onOpenSourceFilming={() => setOpenSheet('source_filming')}
+          onOpenSourceLibrary={() => setOpenSheet('source_library')}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
+      {openSheet === 'meal_menu' && (
+        <MealMenuModal
           runState={runState}
           catalog={catalog}
           onDispatch={onDispatch}
@@ -201,6 +247,7 @@ export function RunDashboardScreen({
           runState={runState}
           catalog={catalog}
           onDispatch={onDispatch}
+          onOpenMealModal={() => setOpenSheet('meal_menu')}
           onClose={() => setOpenSheet(null)}
         />
       )}
@@ -278,6 +325,7 @@ function DockCircleButton({
   label,
   bg,
   hero = false,
+  badge,
   onClick,
 }: {
   readonly id: string;
@@ -285,6 +333,7 @@ function DockCircleButton({
   readonly label: string;
   readonly bg: string;
   readonly hero?: boolean;
+  readonly badge?: string;
   readonly onClick: () => void;
 }) {
   return (
@@ -292,13 +341,18 @@ function DockCircleButton({
       type="button"
       id={id}
       onClick={onClick}
-      className="flex flex-col items-center gap-0.5 focus:outline-none"
+      className="relative flex flex-col items-center gap-0.5 focus:outline-none"
     >
       <span
-        className={`sims-circle-dock-btn ${hero ? 'h-12 w-12' : 'h-9 w-9'}`}
+        className={`sims-circle-dock-btn relative ${hero ? 'h-11 w-11' : 'h-9 w-9'}`}
         style={{ backgroundColor: bg }}
       >
-        <DockSvgIcon kind={iconKind} className={hero ? 'h-6 w-6' : 'h-[18px] w-[18px]'} />
+        <DockSvgIcon kind={iconKind} className={hero ? 'h-5 w-5' : 'h-[17px] w-[17px]'} />
+        {badge && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-[#C95B3C] px-1 text-[9px] font-extrabold text-white shadow-xs">
+            {badge}
+          </span>
+        )}
       </span>
       <span className="whitespace-nowrap text-[9px] font-extrabold text-[#485C70]">{label}</span>
     </button>

@@ -21,6 +21,10 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
 
   const ytSubs = creator.channel.subscribersByPlatform.youtube;
   const ttSubs = creator.channel.subscribersByPlatform.tiktok;
+  const ytTarget =
+    catalog.platforms.find((p) => p.id === 'youtube')?.monetizationThreshold ?? 650;
+  const ttTarget =
+    catalog.platforms.find((p) => p.id === 'tiktok')?.monetizationThreshold ?? 6_500;
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-[#1A2B3C]/45 p-2 backdrop-blur-[2px]">
@@ -29,7 +33,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
         <div className="flex items-center justify-between border-b border-[#E6EEF6] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#1D72C8]">
-              Thống Kê Kênh, Clip &amp; Nhật Ký Tháng
+              Thống Kê Kênh, Clip &amp; Nhật Ký
             </h2>
             <p className="text-[11px] text-[#5A6E82]">
               Tổng View: {formatCompactNumber(creator.channel.totalViews)} · Tổng Thu: $
@@ -99,7 +103,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
                   <div className="flex items-center justify-between text-xs">
                     <PlatformBadge platform="youtube" />
                     <span className="font-bold text-[#1A2B3C]">
-                      {ytSubs.toLocaleString('vi-VN')} / 1.000 Sub{' '}
+                      {ytSubs.toLocaleString('vi-VN')} / {ytTarget.toLocaleString('vi-VN')} Sub{' '}
                       {creator.channel.monetizedPlatforms.youtube && (
                         <strong className="text-[#46B94E]">✓ Đã bật</strong>
                       )}
@@ -108,7 +112,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#E1EAF3]">
                     <div
                       className="h-full rounded-full bg-[#C95B3C]"
-                      style={{ width: `${Math.min(100, (ytSubs / 1000) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (ytSubs / ytTarget) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -117,7 +121,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
                   <div className="flex items-center justify-between text-xs">
                     <PlatformBadge platform="tiktok" />
                     <span className="font-bold text-[#1A2B3C]">
-                      {ttSubs.toLocaleString('vi-VN')} / 10.000 Flw{' '}
+                      {ttSubs.toLocaleString('vi-VN')} / {ttTarget.toLocaleString('vi-VN')} Flw{' '}
                       {creator.channel.monetizedPlatforms.tiktok && (
                         <strong className="text-[#46B94E]">✓ Đã bật</strong>
                       )}
@@ -126,7 +130,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#E1EAF3]">
                     <div
                       className="h-full rounded-full bg-[#2F7D95]"
-                      style={{ width: `${Math.min(100, (ttSubs / 10000) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (ttSubs / ttTarget) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -266,7 +270,7 @@ export function MonthlyLogFeed({ runState, catalog, onClose }: MonthlyLogFeedPro
                 className="rounded-xl border border-[#E2EAF3] bg-[#F8FAFC] px-3 py-2 text-xs"
               >
                 <span className="font-extrabold text-[#1D72C8]">
-                  [{formatCareerDate(entry.month).label}]
+                  [{formatCareerDate(entry.month, entry.day).label}]
                 </span>{' '}
                 <span className="text-[#1A2B3C]">{entry.message}</span>
               </div>
