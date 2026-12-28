@@ -1,0 +1,477 @@
+import type {
+  ActionErrorCode,
+  ActiveProductionSession,
+  BlockShape,
+  BookingOffer,
+  ContentDraftInput,
+  CreatorState,
+  EditBlock,
+  EditGridScoreBreakdown,
+  EditGridSize,
+  EditGridState,
+  FilmingChallenge,
+  FilmingInput,
+  ProductionScope,
+  RunState,
+  StudioIncidentChallenge,
+  TimingBarChallenge,
+} from '@game-types/index';
+import { BALANCE } from '../config';
+import {
+  FIXED_EDIT_BLOCKS,
+  GOLDEN_HAND_BLOCK,
+  MAX_POST_BLOCKS_PER_CLIP,
+  SCENE_SHAPES,
+} from '../data/blocks';
+import { CARD_IDS, CARD_TUNING, STUDIO_INCIDENTS } from '../data/cardsAndEvents';
+import { ALL_TALENT_IDS, getNiche } from '../data/niches';
+import { PLATFORMS } from '../data/platforms';
+import { EQUIPMENT_SLOTS, getEquipment, getSupplyOption } from '../data/upgrades';
+import type { SeededRng } from '../rng';
+import {
+  autoPackBlocks,
+  createEditGridState,
+  getEditGridSize,
+  normalizeBlockShape,
+  scoreEditGrid,
+} from './editingGrid';
+import { clamp, clamp01, hasCard } from './stateHelpers';
+
+export function getProductionApCost(scope: ProductionScope): number {
+  return BALANCE.production.apCost[scope];
+}
+
+export function calculateSupplyCost(creator: CreatorState, draft: ContentDraftInput): number {
+  const primaryCost = getNiche(draft.primaryNiche).baseSupplyCost;
+  const secondaryCost = draft.secondaryNiche
+    ? getNiche(draft.secondaryNiche).baseSupplyCost * BALANCE.production.secondaryNicheSupplyShare
+    : 0;
+  const supplyOpt = getSupplyOption(draft.supplyTier);
+  const scopeMult =
+    draft.scope === 'ambitious' ? BALANCE.production.ambitiousSupplyMultiplier : 1;
+  return Math.max(
+    0,
+    Math.round(
+      (primaryCost + secondaryCost) *
+        supplyOpt.costMultiplier *
+        scopeMult *
+        creator.passiveModifiers.supplyCostMultiplier,
+    ),
+  );
+}
+
+export function totalEquipmentQualityBonus(creator: CreatorState): number {
+  return EQUIPMENT_SLOTS.reduce(
+    (sum, slot) => sum + getEquipment(slot, creator.equipment[slot]).qualityBonus,
+    0,
+  );
+}
+
+export type DraftValidationResult =
+  | {
+      readonly ok: true;
+      readonly apCost: number;
+      readonly supplyCost: number;
+      readonly bookingOffer: BookingOffer | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: ActionErrorCode;
+      readonly message: string;
+    };
+
+export function validateContentDraft(
+  state: RunState,
+  draft: ContentDraftInput,
+): DraftValidationResult {
+  if (!PLATFORMS.some((p) => p.id === draft.platform)) {
+    return { ok: false, errorCode: 'INVALID_PAYLOAD', message: 'Nền tảng không hợp lệ.' };
+  }
+  if (!ALL_TALENT_IDS.includes(draft.talentId)) {
+    return { ok: false, errorCode: 'INVALID_PAYLOAD', message: 'Sở trường không hợp lệ.' };
+  }
+  if (!state.unlockedNiches.includes(draft.primaryNiche)) {
+    return {
+      ok: false,
+      errorCode: 'NICHE_LOCKED',
+      message: `Ngành "${draft.primaryNiche}" chưa được mở khóa.`,
+    };
+  }
+  if (draft.secondaryNiche !== undefined) {
+    if (draft.secondaryNiche === draft.primaryNiche) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PAYLOAD',
+        message: 'Ngành phụ không được trùng với ngành chính.',
+      };
+    }
+    if (!state.unlockedNiches.includes(draft.secondaryNiche)) {
+      return {
+        ok: false,
+        errorCode: 'NICHE_LOCKED',
+        message: `Ngành phụ "${draft.secondaryNiche}" chưa được mở khóa.`,
+      };
+    }
+  }
+
+  let bookingOffer: BookingOffer | undefined;
+  if (draft.bookingOfferId !== undefined) {
+    bookingOffer = state.acceptedBookingOffers.find(
+      (offer) => offer.id === draft.bookingOfferId && offer.expiresAtMonth >= state.currentMonth,
+    );
+    if (!bookingOffer) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PAYLOAD',
+        message: 'Hợp đồng Booking không tồn tại hoặc đã hết hạn.',
+      };
+    }
+  }
+
+  const apCost = getProductionApCost(draft.scope);
+  if (state.actionPointsRemaining < apCost) {
+    return {
+      ok: false,
+      errorCode: 'INSUFFICIENT_AP',
+      message: `Cần ${apCost} AP để sản xuất clip (còn ${state.actionPointsRemaining} AP).`,
+    };
+  }
+
+  const supplyCost = calculateSupplyCost(state.creator, draft);
+  if (state.creator.finances.cash < supplyCost) {
+    return {
+      ok: false,
+      errorCode: 'INSUFFICIENT_FUNDS',
+      message: `Không đủ tiền mua vật tư (cần ${supplyCost}, hiện có ${state.creator.finances.cash}).`,
+    };
+  }
+
+  return { ok: true, apCost, supplyCost, bookingOffer };
+}
+
+export function createTimingBarChallenge(
+  creator: CreatorState,
+  rng: SeededRng,
+): TimingBarChallenge {
+  const avgVisualTier = (creator.equipment.camera + creator.equipment.lighting) / 2;
+  const energyRatio = clamp01(creator.vitals.energy / 100);
+
+  const sweetWidth = clamp(0.2 + 0.035 * avgVisualTier + 0.08 * energyRatio, 0.18, 0.48);
+  const goldWidth = clamp(
+    0.06 + 0.018 * avgVisualTier + 0.03 * energyRatio,
+    0.05,
+    sweetWidth * 0.65,
+  );
+
+  const sweetSpotStart = Number(rng.range(0.12, 0.88 - sweetWidth).toFixed(3));
+  const sweetSpotEnd = Number((sweetSpotStart + sweetWidth).toFixed(3));
+  const goldOffset = (sweetWidth - goldWidth) / 2;
+  const goldSpotStart = Number((sweetSpotStart + goldOffset).toFixed(3));
+  const goldSpotEnd = Number((goldSpotStart + goldWidth).toFixed(3));
+
+  return {
+    kind: 'timing_bar',
+    title: 'Căn nhịp Khoảnh khắc Vàng',
+    prompt: 'Bấm QUAY! khi thanh trượt vào vùng Xanh hoặc Vàng để bắt trọn khoảnh khắc đẹp nhất.',
+    sweetSpotStart,
+    sweetSpotEnd,
+    goldSpotStart,
+    goldSpotEnd,
+  };
+}
+
+export function createStudioIncidentChallenge(rng: SeededRng): StudioIncidentChallenge {
+  const incident = rng.pick(STUDIO_INCIDENTS);
+  return {
+    kind: 'studio_incident',
+    title: incident.title,
+    prompt: incident.prompt,
+    options: incident.options,
+  };
+}
+
+export function createFilmingChallenge(
+  creator: CreatorState,
+  rng: SeededRng,
+): FilmingChallenge {
+  return rng.chance(0.5)
+    ? createTimingBarChallenge(creator, rng)
+    : createStudioIncidentChallenge(rng);
+}
+
+export type FilmingEvaluation =
+  | {
+      readonly ok: true;
+      readonly filmingScore: number;
+      readonly energyDelta: number;
+      readonly stressDelta: number;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: ActionErrorCode;
+      readonly message: string;
+    };
+
+export function evaluateFilmingInput(
+  challenge: FilmingChallenge,
+  input: FilmingInput,
+): FilmingEvaluation {
+  if (challenge.kind !== input.kind) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_PAYLOAD',
+      message: 'Dữ liệu đầu vào Pha Quay không khớp với thử thách hiện tại.',
+    };
+  }
+
+  if (challenge.kind === 'timing_bar' && input.kind === 'timing_bar') {
+    if (!Number.isFinite(input.hitPosition)) {
+      return { ok: false, errorCode: 'INVALID_PAYLOAD', message: 'Vị trí bấm không hợp lệ.' };
+    }
+    const pos = clamp01(input.hitPosition);
+    let filmingScore: number = BALANCE.filming.missScore;
+    if (pos >= challenge.goldSpotStart && pos <= challenge.goldSpotEnd) {
+      filmingScore = BALANCE.filming.goldScore;
+    } else if (pos >= challenge.sweetSpotStart && pos <= challenge.sweetSpotEnd) {
+      filmingScore = BALANCE.filming.sweetScore;
+    } else if (
+      pos >= challenge.sweetSpotStart - BALANCE.filming.nearMargin &&
+      pos <= challenge.sweetSpotEnd + BALANCE.filming.nearMargin
+    ) {
+      filmingScore = BALANCE.filming.nearScore;
+    }
+    return { ok: true, filmingScore, energyDelta: 0, stressDelta: 0 };
+  }
+
+  if (challenge.kind === 'studio_incident' && input.kind === 'studio_incident') {
+    const option = challenge.options.find((o) => o.id === input.optionId);
+    if (!option) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_PAYLOAD',
+        message: `Lựa chọn sự cố "${input.optionId}" không tồn tại.`,
+      };
+    }
+    const filmingScore = clamp(
+      BALANCE.filming.incidentBaseScore + option.scoreBonus,
+      0,
+      100,
+    );
+    return {
+      ok: true,
+      filmingScore,
+      energyDelta: option.energyDelta,
+      stressDelta: option.stressDelta,
+    };
+  }
+
+  return { ok: false, errorCode: 'INVALID_PAYLOAD', message: 'Không thể chấm điểm Pha Quay.' };
+}
+
+function shapeFitsDimension(shape: BlockShape, size: EditGridSize): boolean {
+  const normalized = normalizeBlockShape(shape);
+  const maxRow = Math.max(...normalized.map((c) => c.row));
+  const maxCol = Math.max(...normalized.map((c) => c.col));
+  return (maxRow < size && maxCol < size) || (maxCol < size && maxRow < size);
+}
+
+function buildRectangleShape(width: number, height: number): BlockShape {
+  const coords = [];
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      coords.push({ row, col });
+    }
+  }
+  return coords;
+}
+
+/**
+ * Generates the initial Block-Edit tray (scene blocks + unlocked post-production blocks + optional booking block).
+ */
+export function buildEditTrayForSession(params: {
+  readonly sessionId: string;
+  readonly creator: CreatorState;
+  readonly draft: ContentDraftInput;
+  readonly filmingScore: number;
+  readonly gridSize: EditGridSize;
+  readonly bookingOffer?: BookingOffer;
+  readonly rng: SeededRng;
+}): ReadonlyArray<EditBlock> {
+  const { sessionId, creator, draft, filmingScore, gridSize, bookingOffer, rng } = params;
+  const blocks: EditBlock[] = [];
+
+  let sceneCount = filmingScore >= 80 ? 4 : filmingScore >= 50 ? 3 : 2;
+  if (draft.scope === 'ambitious') {
+    sceneCount = Math.min(5, sceneCount + 1);
+  }
+
+  const supplyBonus = getSupplyOption(draft.supplyTier).qualityBonus;
+  const gearBonus = totalEquipmentQualityBonus(creator);
+  const perCellQuality =
+    10 + (filmingScore / 100) * 8 + supplyBonus * 0.35 + gearBonus * 0.12;
+
+  const fittingSceneShapes = SCENE_SHAPES.filter((s) => shapeFitsDimension(s.shape, gridSize));
+  for (let i = 0; i < sceneCount; i += 1) {
+    const picked = rng.weightedPick(fittingSceneShapes, (s) => s.weight);
+    const jitter = rng.range(0.9, 1.1);
+    const baseScore = Math.max(6, Math.round(picked.shape.length * perCellQuality * jitter));
+    blocks.push({
+      id: `${sessionId}-scene-${i + 1}`,
+      label: `Cảnh quay #${i + 1} (${picked.label})`,
+      category: 'scene',
+      shape: picked.shape,
+      baseScore,
+      rotation: 0,
+      hint: 'Nguồn điểm chính từ Pha Quay',
+    });
+  }
+
+  const hasGoldenHand = hasCard(creator, CARD_IDS.goldenHand);
+  const postMultiplier = hasGoldenHand ? 1 + CARD_TUNING.goldenHandPostBonus : 1;
+
+  const unlockedFixed = FIXED_EDIT_BLOCKS.filter(
+    (b) => b.minEditingSkill <= creator.skills.editing && shapeFitsDimension(b.shape, gridSize),
+  );
+  const chosenFixed = rng.shuffle(unlockedFixed).slice(0, MAX_POST_BLOCKS_PER_CLIP);
+  for (const template of chosenFixed) {
+    blocks.push({
+      id: `${sessionId}-${template.id}`,
+      label: template.label,
+      category: template.category,
+      shape: template.shape,
+      baseScore: Math.round(template.baseScore * postMultiplier),
+      rotation: 0,
+      hint: template.hint,
+    });
+  }
+
+  if (hasGoldenHand) {
+    blocks.push({
+      id: `${sessionId}-${GOLDEN_HAND_BLOCK.id}`,
+      label: GOLDEN_HAND_BLOCK.label,
+      category: GOLDEN_HAND_BLOCK.category,
+      shape: GOLDEN_HAND_BLOCK.shape,
+      baseScore: Math.round(GOLDEN_HAND_BLOCK.baseScore * postMultiplier),
+      rotation: 0,
+      hint: GOLDEN_HAND_BLOCK.hint,
+    });
+  }
+
+  if (bookingOffer) {
+    const width = Math.min(gridSize, Math.max(1, bookingOffer.blockWidth));
+    const height = Math.min(gridSize, Math.max(1, bookingOffer.blockHeight));
+    blocks.push({
+      id: `${sessionId}-booking-${bookingOffer.id}`,
+      label: `QC: ${bookingOffer.sponsorName}`,
+      category: 'booking',
+      shape: buildRectangleShape(width, height),
+      baseScore: 0,
+      rotation: 0,
+      hint: 'Xếp lọt vào bảng để nhận tiền Booking',
+      bookingOfferId: bookingOffer.id,
+    });
+  }
+
+  return blocks;
+}
+
+export function createProductionSession(params: {
+  readonly sessionId: string;
+  readonly creator: CreatorState;
+  readonly draft: ContentDraftInput;
+  readonly rng: SeededRng;
+}): ActiveProductionSession {
+  const { sessionId, creator, draft, rng } = params;
+  return {
+    sessionId,
+    draft,
+    phase: 'filming',
+    filmingChallenge: createFilmingChallenge(creator, rng),
+    filmingScore: null,
+    editGrid: null,
+  };
+}
+
+export function advanceSessionToEditing(params: {
+  readonly session: ActiveProductionSession;
+  readonly creator: CreatorState;
+  readonly filmingScore: number;
+  readonly bookingOffer?: BookingOffer;
+  readonly rng: SeededRng;
+}): ActiveProductionSession {
+  const { session, creator, filmingScore, bookingOffer, rng } = params;
+  const gridSize = getEditGridSize(creator.equipment.computer, creator.skills.editing);
+  const tray = buildEditTrayForSession({
+    sessionId: session.sessionId,
+    creator,
+    draft: session.draft,
+    filmingScore,
+    gridSize,
+    bookingOffer,
+    rng,
+  });
+  return {
+    ...session,
+    phase: 'editing',
+    filmingScore,
+    editGrid: createEditGridState(gridSize, tray),
+  };
+}
+
+export interface AutoProductionSummary {
+  readonly filmingScore: number;
+  readonly packedGrid: EditGridState;
+  readonly editBreakdown: EditGridScoreBreakdown;
+  readonly effectiveEditScore: number;
+}
+
+/**
+ * Fast Auto-Production shortcut (`⚡ Làm Nhanh`): estimates filming score from gear & energy,
+ * auto-packs the generated tray, and applies a light 10% convenience discount so manual play stays rewarding.
+ */
+export function simulateAutoProductionMiniGames(params: {
+  readonly sessionId: string;
+  readonly creator: CreatorState;
+  readonly draft: ContentDraftInput;
+  readonly bookingOffer?: BookingOffer;
+  readonly rng: SeededRng;
+}): AutoProductionSummary {
+  const { sessionId, creator, draft, bookingOffer, rng } = params;
+  const avgTier =
+    (creator.equipment.camera +
+      creator.equipment.audio +
+      creator.equipment.computer +
+      creator.equipment.lighting) /
+    4;
+  const jitter = rng.int(-BALANCE.filming.autoJitter, BALANCE.filming.autoJitter);
+  const rawFilming =
+    BALANCE.filming.autoBaseScore + avgTier * BALANCE.filming.autoTierBonus + jitter;
+  const filmingScore = clamp(Math.round(rawFilming), 30, 92);
+
+  const gridSize = getEditGridSize(creator.equipment.computer, creator.skills.editing);
+  const tray = buildEditTrayForSession({
+    sessionId,
+    creator,
+    draft,
+    filmingScore,
+    gridSize,
+    bookingOffer,
+    rng,
+  });
+  const packedGrid = autoPackBlocks(createEditGridState(gridSize, tray), {
+    prioritizeBooking: true,
+  });
+  const editBreakdown = scoreEditGrid(packedGrid);
+  const effectiveEditScore = clamp(
+    Math.round(editBreakdown.totalEditScore * BALANCE.edit.autoProductionPenalty),
+    0,
+    100,
+  );
+
+  return {
+    filmingScore,
+    packedGrid,
+    editBreakdown,
+    effectiveEditScore,
+  };
+}

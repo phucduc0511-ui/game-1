@@ -1,0 +1,963 @@
+import type {
+  ActionResult,
+  ActiveRandomEvent,
+  CreatorState,
+  EventChoiceEffect,
+  GameAction,
+  PendingDevelopmentDraft,
+  RelationshipId,
+  RunEndReason,
+  RunState,
+} from '@game-types/index';
+import { BALANCE, DEFAULT_GAME_CONFIG } from '../config';
+import { CARD_EFFECTS, DEVELOPMENT_CARDS, RANDOM_EVENTS } from '../data/cardsAndEvents';
+import { ALL_TALENT_IDS } from '../data/niches';
+import { getPlatform } from '../data/platforms';
+import { createRng, type SeededRng } from '../rng';
+import { simulateContentPerformance } from './contentSimulator';
+import {
+  autoPackBlocks,
+  placeBlockOnGrid,
+  removeBlockFromGrid,
+  rotateTrayBlockInGrid,
+  scoreEditGrid,
+} from './editingGrid';
+import { buildRunSummary } from './legacySystem';
+import {
+  applyEndOfMonthLifeCosts,
+  applyStartOfMonthRefresh,
+  generateMonthlyTrend,
+  performBorrowFromFamily,
+  performQuitDayJob,
+  performRest,
+  performSideGig,
+  performSocialize,
+  rollMonthlyBookingOffer,
+} from './lifeSim';
+import {
+  advanceSessionToEditing,
+  calculateSupplyCost,
+  createProductionSession,
+  evaluateFilmingInput,
+  simulateAutoProductionMiniGames,
+  validateContentDraft,
+} from './productionSession';
+import {
+  adjustStressDelta,
+  appendLog,
+  clampStat,
+  clampVitals,
+  failResult,
+  okResult,
+} from './stateHelpers';
+import {
+  performBuyEquipment,
+  performTakeCourse,
+  performUpgradeEnvironment,
+} from './upgradeSystem';
+
+const PRODUCTION_SESSION_ACTIONS: ReadonlySet<GameAction['type']> = new Set([
+  'SUBMIT_FILMING',
+  'PLACE_EDIT_BLOCK',
+  'REMOVE_EDIT_BLOCK',
+  'ROTATE_TRAY_BLOCK',
+  'AUTO_PACK_EDIT_GRID',
+  'FINISH_PRODUCTION',
+]);
+
+function detectVitalFailure(creator: CreatorState): RunEndReason | null {
+  if (creator.vitals.health <= 0) return 'health_collapse';
+  if (creator.vitals.stress >= 100) return 'burnout';
+  return null;
+}
+
+function finalizeEndedRun(
+  state: RunState,
+  endReason: RunEndReason,
+  actionType: GameAction['type'],
+  headline: string,
+  extraReport: Partial<
+    Pick<
+      Extract<ActionResult, { ok: true }>['report'],
+      'contentResult' | 'passiveIncomeEarned' | 'salaryEarned' | 'upkeepPaid'
+    >
+  > = {},
+): ActionResult {
+  const summary = buildRunSummary(state, endReason);
+  const endedState = appendLog(
+    {
+      ...state,
+      activeProduction: null,
+      pendingEvent: null,
+      pendingBookingOffer: null,
+      pendingDevelopmentDraft: null,
+      isEnded: true,
+      summary,
+    },
+    'system',
+    headline,
+  );
+  return okResult(endedState, {
+    actionType,
+    month: endedState.currentMonth,
+    summaryText: headline,
+    runEndedSummary: summary,
+    ...extraReport,
+  });
+}
+
+function draftDevelopmentCards(
+  creator: CreatorState,
+  reason: string,
+  rng: SeededRng,
+): PendingDevelopmentDraft | null {
+  const unowned = DEVELOPMENT_CARDS.filter(
+    (card) => !creator.activeDevelopmentCardIds.includes(card.id),
+  );
+  if (unowned.length === 0) return null;
+  const choices = rng.shuffle(unowned).slice(0, BALANCE.milestones.draftSize);
+  return { reason, choices };
+}
+
+function rollMonthlyRandomEvent(state: RunState, rng: SeededRng): ActiveRandomEvent | null {
+  if (!rng.chance(BALANCE.monthly.eventChance)) return null;
+  const eligible = RANDOM_EVENTS.filter(
+    (e) =>
+      (e.minMonth === undefined || state.currentMonth >= e.minMonth) &&
+      (e.minSubscribers === undefined ||
+        state.creator.channel.totalSubscribers >= e.minSubscribers),
+  );
+  if (eligible.length === 0) return null;
+  const picked = rng.weightedPick(eligible, (e) => e.weight);
+  return {
+    eventId: picked.id,
+    title: picked.title,
+    description: picked.description,
+    choices: picked.choices,
+  };
+}
+
+function handleStartProduction(
+  state: RunState,
+  action: Extract<GameAction, { type: 'START_PRODUCTION' }>,
+): ActionResult {
+  const check = validateContentDraft(state, action.payload);
+  if (!check.ok) return failResult(state, check.errorCode, check.message);
+
+  const rng = createRng(state.rngState);
+  const sessionId = `prod-m${state.currentMonth}-${state.recentContent.length + 1}-${rng.int(100, 999)}`;
+  const session = createProductionSession({
+    sessionId,
+    creator: state.creator,
+    draft: action.payload,
+    rng,
+  });
+
+  const updatedCreator: CreatorState = {
+    ...state.creator,
+    finances: {
+      ...state.creator.finances,
+      cash: state.creator.finances.cash - check.supplyCost,
+    },
+  };
+
+  const summaryText = `Bắt đầu quay clip ${action.payload.primaryNiche} trên ${action.payload.platform} (-${check.apCost} AP, -${check.supplyCost} vật tư).`;
+  const nextState = appendLog(
+    {
+      ...state,
+      rngState: rng.getState(),
+      actionPointsRemaining: state.actionPointsRemaining - check.apCost,
+      creator: updatedCreator,
+      activeProduction: session,
+    },
+    'content',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'START_PRODUCTION',
+    month: state.currentMonth,
+    summaryText,
+  });
+}
+
+function handleSubmitFilming(
+  state: RunState,
+  action: Extract<GameAction, { type: 'SUBMIT_FILMING' }>,
+): ActionResult {
+  const session = state.activeProduction;
+  if (!session) {
+    return failResult(state, 'NO_ACTIVE_PRODUCTION', 'Không có phiên quay nào đang diễn ra.');
+  }
+  if (session.phase !== 'filming') {
+    return failResult(state, 'INVALID_PRODUCTION_PHASE', 'Phiên sản xuất đã qua Pha Quay.');
+  }
+
+  const evalRes = evaluateFilmingInput(session.filmingChallenge, action.payload);
+  if (!evalRes.ok) {
+    return failResult(state, evalRes.errorCode, evalRes.message);
+  }
+
+  const rng = createRng(state.rngState);
+  const bookingOffer = session.draft.bookingOfferId
+    ? state.acceptedBookingOffers.find((b) => b.id === session.draft.bookingOfferId)
+    : undefined;
+
+  const stressDelta =
+    evalRes.stressDelta > 0
+      ? adjustStressDelta(state.creator, evalRes.stressDelta)
+      : evalRes.stressDelta;
+  const updatedCreator: CreatorState = {
+    ...state.creator,
+    vitals: clampVitals({
+      energy: state.creator.vitals.energy + evalRes.energyDelta,
+      health: state.creator.vitals.health,
+      stress: state.creator.vitals.stress + stressDelta,
+    }),
+  };
+
+  const nextSession = advanceSessionToEditing({
+    session,
+    creator: updatedCreator,
+    filmingScore: evalRes.filmingScore,
+    bookingOffer,
+    rng,
+  });
+
+  const summaryText = `Hoàn tất Pha Quay (${evalRes.filmingScore}/100 điểm) → chuyển sang Bảng Edit ${nextSession.editGrid?.size}×${nextSession.editGrid?.size}.`;
+  return okResult(
+    {
+      ...state,
+      rngState: rng.getState(),
+      creator: updatedCreator,
+      activeProduction: nextSession,
+    },
+    {
+      actionType: 'SUBMIT_FILMING',
+      month: state.currentMonth,
+      summaryText,
+    },
+  );
+}
+
+function handleFinishProduction(state: RunState): ActionResult {
+  const session = state.activeProduction;
+  if (!session) {
+    return failResult(state, 'NO_ACTIVE_PRODUCTION', 'Không có phiên sản xuất nào đang mở.');
+  }
+  if (session.phase !== 'editing' || !session.editGrid || session.filmingScore === null) {
+    return failResult(
+      state,
+      'INVALID_PRODUCTION_PHASE',
+      'Cần hoàn thành Pha Quay trước khi xuất video.',
+    );
+  }
+
+  const rng = createRng(state.rngState);
+  const editBreakdown = scoreEditGrid(session.editGrid);
+  const bookingOffer = session.draft.bookingOfferId
+    ? state.acceptedBookingOffers.find((b) => b.id === session.draft.bookingOfferId)
+    : undefined;
+  const supplyCost = calculateSupplyCost(state.creator, session.draft);
+
+  const sim = simulateContentPerformance({
+    state,
+    contentId: session.sessionId,
+    draft: session.draft,
+    supplyCost,
+    filmingScore: session.filmingScore,
+    editScore: editBreakdown.totalEditScore,
+    editBreakdown,
+    bookingOffer,
+    rng,
+  });
+
+  let pendingDraft: PendingDevelopmentDraft | null = state.pendingDevelopmentDraft;
+  if (!pendingDraft && sim.unlockedFirstMonetization) {
+    pendingDraft = draftDevelopmentCards(
+      sim.updatedCreator,
+      'Cột mốc lớn: Bật kiếm tiền lần đầu tiên!',
+      rng,
+    );
+  } else if (!pendingDraft && sim.crossedSubscriberMilestones.length > 0) {
+    const topMilestone = sim.crossedSubscriberMilestones[sim.crossedSubscriberMilestones.length - 1];
+    pendingDraft = draftDevelopmentCards(
+      sim.updatedCreator,
+      `Cột mốc lớn: Đạt ${topMilestone?.toLocaleString('en-US')} Subscribers!`,
+      rng,
+    );
+  }
+
+  const summaryText = `Xuất clip [${sim.result.grade}] (${sim.result.qualityScore}đ): ${sim.result.views} views, +${sim.result.newSubscribers} sub, +${sim.result.revenue} doanh thu.`;
+  const nextRecent = [sim.result, ...state.recentContent].slice(0, 24);
+
+  const workingState = appendLog(
+    {
+      ...state,
+      rngState: rng.getState(),
+      creator: sim.updatedCreator,
+      activeProduction: null,
+      acceptedBookingOffers: sim.remainingAcceptedBookings,
+      pendingDevelopmentDraft: pendingDraft,
+      recentContent: nextRecent,
+    },
+    'content',
+    summaryText,
+  );
+
+  const vitalFailure = detectVitalFailure(sim.updatedCreator);
+  if (vitalFailure) {
+    const reasonLabel =
+      vitalFailure === 'burnout'
+        ? 'Bạn đã bị Burnout (Stress chạm 100) ngay sau khi cày clip!'
+        : 'Cơ thể suy kiệt (Health về 0) sau buổi quay quá sức!';
+    return finalizeEndedRun(workingState, vitalFailure, 'FINISH_PRODUCTION', reasonLabel, {
+      contentResult: sim.result,
+    });
+  }
+
+  return okResult(workingState, {
+    actionType: 'FINISH_PRODUCTION',
+    month: state.currentMonth,
+    summaryText,
+    contentResult: sim.result,
+    ...(pendingDraft ? { triggeredDevelopmentDraft: pendingDraft } : {}),
+  });
+}
+
+function handleProduceContentAuto(
+  state: RunState,
+  action: Extract<GameAction, { type: 'PRODUCE_CONTENT_AUTO' }>,
+): ActionResult {
+  const check = validateContentDraft(state, action.payload);
+  if (!check.ok) return failResult(state, check.errorCode, check.message);
+
+  const rng = createRng(state.rngState);
+  const contentId = `auto-m${state.currentMonth}-${state.recentContent.length + 1}-${rng.int(100, 999)}`;
+
+  const preDeductedCreator: CreatorState = {
+    ...state.creator,
+    finances: {
+      ...state.creator.finances,
+      cash: state.creator.finances.cash - check.supplyCost,
+    },
+  };
+  const preDeductedState: RunState = {
+    ...state,
+    actionPointsRemaining: state.actionPointsRemaining - check.apCost,
+    creator: preDeductedCreator,
+  };
+
+  const autoMini = simulateAutoProductionMiniGames({
+    sessionId: contentId,
+    creator: preDeductedCreator,
+    draft: action.payload,
+    bookingOffer: check.bookingOffer,
+    rng,
+  });
+
+  const sim = simulateContentPerformance({
+    state: preDeductedState,
+    contentId,
+    draft: action.payload,
+    supplyCost: check.supplyCost,
+    filmingScore: autoMini.filmingScore,
+    editScore: autoMini.effectiveEditScore,
+    editBreakdown: autoMini.editBreakdown,
+    bookingOffer: check.bookingOffer,
+    rng,
+  });
+
+  let pendingDraft: PendingDevelopmentDraft | null = state.pendingDevelopmentDraft;
+  if (!pendingDraft && sim.unlockedFirstMonetization) {
+    pendingDraft = draftDevelopmentCards(
+      sim.updatedCreator,
+      'Cột mốc lớn: Bật kiếm tiền lần đầu tiên!',
+      rng,
+    );
+  } else if (!pendingDraft && sim.crossedSubscriberMilestones.length > 0) {
+    const topMilestone = sim.crossedSubscriberMilestones[sim.crossedSubscriberMilestones.length - 1];
+    pendingDraft = draftDevelopmentCards(
+      sim.updatedCreator,
+      `Cột mốc lớn: Đạt ${topMilestone?.toLocaleString('en-US')} Subscribers!`,
+      rng,
+    );
+  }
+
+  const summaryText = `⚡ Làm Nhanh [${sim.result.grade}] (${sim.result.qualityScore}đ): ${sim.result.views} views, +${sim.result.newSubscribers} sub, +${sim.result.revenue} doanh thu.`;
+  const workingState = appendLog(
+    {
+      ...preDeductedState,
+      rngState: rng.getState(),
+      creator: sim.updatedCreator,
+      acceptedBookingOffers: sim.remainingAcceptedBookings,
+      pendingDevelopmentDraft: pendingDraft,
+      recentContent: [sim.result, ...state.recentContent].slice(0, 24),
+    },
+    'content',
+    summaryText,
+  );
+
+  const vitalFailure = detectVitalFailure(sim.updatedCreator);
+  if (vitalFailure) {
+    const reasonLabel =
+      vitalFailure === 'burnout'
+        ? 'Bạn đã bị Burnout (Stress chạm 100) do cày quá sức!'
+        : 'Cơ thể suy kiệt (Health về 0) do làm việc kiệt quệ!';
+    return finalizeEndedRun(workingState, vitalFailure, 'PRODUCE_CONTENT_AUTO', reasonLabel, {
+      contentResult: sim.result,
+    });
+  }
+
+  return okResult(workingState, {
+    actionType: 'PRODUCE_CONTENT_AUTO',
+    month: state.currentMonth,
+    summaryText,
+    contentResult: sim.result,
+    ...(pendingDraft ? { triggeredDevelopmentDraft: pendingDraft } : {}),
+  });
+}
+
+function handlePickDevelopmentCard(state: RunState, cardId: string): ActionResult {
+  if (!state.pendingDevelopmentDraft) {
+    return failResult(state, 'NO_PENDING_DRAFT', 'Không có đợt rút Thẻ Phát Triển nào đang chờ.');
+  }
+  const chosen = state.pendingDevelopmentDraft.choices.find((c) => c.id === cardId);
+  if (!chosen) {
+    return failResult(
+      state,
+      'INVALID_PAYLOAD',
+      `Thẻ "${cardId}" không nằm trong 3 lựa chọn hiện tại.`,
+    );
+  }
+
+  const rng = createRng(state.rngState);
+  const effect = CARD_EFFECTS[chosen.id] ?? {};
+  const { creator } = state;
+
+  let nextTalents = creator.talents;
+  if (effect.grantExtraTalent) {
+    const candidates = ALL_TALENT_IDS.filter((t) => !creator.talents.includes(t));
+    if (candidates.length > 0) {
+      nextTalents = [...creator.talents, rng.pick(candidates)];
+    }
+  }
+
+  const updatedCreator: CreatorState = {
+    ...creator,
+    talents: nextTalents,
+    activeDevelopmentCardIds: [...creator.activeDevelopmentCardIds, chosen.id],
+    channel: {
+      ...creator.channel,
+      algorithmTrust: clampStat(
+        creator.channel.algorithmTrust + (effect.algorithmTrustDelta ?? 0),
+      ),
+      brandReputation: clampStat(
+        creator.channel.brandReputation + (effect.brandReputationDelta ?? 0),
+      ),
+    },
+    passiveModifiers: {
+      stressGainMultiplier: Number(
+        (
+          creator.passiveModifiers.stressGainMultiplier *
+          (effect.stressGainMultiplierFactor ?? 1)
+        ).toFixed(4),
+      ),
+      courseExpMultiplier: Number(
+        (
+          creator.passiveModifiers.courseExpMultiplier +
+          (effect.courseExpMultiplierBonus ?? 0)
+        ).toFixed(4),
+      ),
+      courseCostMultiplier: Number(
+        (
+          creator.passiveModifiers.courseCostMultiplier *
+          (effect.courseCostMultiplierFactor ?? 1)
+        ).toFixed(4),
+      ),
+      supplyCostMultiplier: Number(
+        (
+          creator.passiveModifiers.supplyCostMultiplier *
+          (effect.supplyCostMultiplierFactor ?? 1)
+        ).toFixed(4),
+      ),
+      ignoreAudienceDilution:
+        creator.passiveModifiers.ignoreAudienceDilution ||
+        Boolean(effect.ignoreAudienceDilution),
+    },
+  };
+
+  const summaryText = `Nhận Thẻ Phát Triển: ${chosen.badge} ${chosen.name}!`;
+  const nextState = appendLog(
+    {
+      ...state,
+      rngState: rng.getState(),
+      creator: updatedCreator,
+      pendingDevelopmentDraft: null,
+    },
+    'upgrade',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'PICK_DEVELOPMENT_CARD',
+    month: state.currentMonth,
+    summaryText,
+  });
+}
+
+function applyEventEffect(creator: CreatorState, effect: EventChoiceEffect): CreatorState {
+  const rawStress = effect.stressDelta ?? 0;
+  const stressDelta = rawStress > 0 ? adjustStressDelta(creator, rawStress) : rawStress;
+
+  const nextRelationships = { ...creator.relationships };
+  if (effect.relationshipDeltas) {
+    for (const key of Object.keys(effect.relationshipDeltas) as RelationshipId[]) {
+      const delta = effect.relationshipDeltas[key];
+      if (delta !== undefined) {
+        nextRelationships[key] = clampStat(nextRelationships[key] + delta);
+      }
+    }
+  }
+
+  const subDelta = effect.subscribersDelta ?? 0;
+  const primaryPlatform =
+    creator.channel.subscribersByPlatform.youtube >= creator.channel.subscribersByPlatform.tiktok
+      ? 'youtube'
+      : 'tiktok';
+  const nextSubsByPlatform = {
+    ...creator.channel.subscribersByPlatform,
+    [primaryPlatform]: Math.max(
+      0,
+      creator.channel.subscribersByPlatform[primaryPlatform] + subDelta,
+    ),
+  };
+  const nextTotalSubs = nextSubsByPlatform.tiktok + nextSubsByPlatform.youtube;
+  const nextPeakSubs = Math.max(creator.channel.peakSubscribers, nextTotalSubs);
+  const nextMonetized = {
+    tiktok:
+      creator.channel.monetizedPlatforms.tiktok ||
+      nextSubsByPlatform.tiktok >= getPlatform('tiktok').monetizationThreshold,
+    youtube:
+      creator.channel.monetizedPlatforms.youtube ||
+      nextSubsByPlatform.youtube >= getPlatform('youtube').monetizationThreshold,
+  };
+
+  const cashDelta = effect.cashDelta ?? 0;
+  return {
+    ...creator,
+    vitals: clampVitals({
+      energy: creator.vitals.energy + (effect.energyDelta ?? 0),
+      health: creator.vitals.health + (effect.healthDelta ?? 0),
+      stress: creator.vitals.stress + stressDelta,
+    }),
+    finances: {
+      ...creator.finances,
+      cash: creator.finances.cash + cashDelta,
+      totalRevenue:
+        cashDelta > 0 ? creator.finances.totalRevenue + cashDelta : creator.finances.totalRevenue,
+    },
+    relationships: nextRelationships,
+    channel: {
+      ...creator.channel,
+      subscribersByPlatform: nextSubsByPlatform,
+      monetizedPlatforms: nextMonetized,
+      totalSubscribers: nextTotalSubs,
+      peakSubscribers: nextPeakSubs,
+      coreFans: Math.min(
+        nextTotalSubs,
+        Math.max(0, creator.channel.coreFans + (effect.coreFansDelta ?? 0)),
+      ),
+      algorithmTrust: clampStat(
+        creator.channel.algorithmTrust + (effect.algorithmTrustDelta ?? 0),
+      ),
+      brandReputation: clampStat(
+        creator.channel.brandReputation + (effect.brandReputationDelta ?? 0),
+      ),
+    },
+  };
+}
+
+function handleResolveEvent(state: RunState, choiceId: string): ActionResult {
+  if (!state.pendingEvent) {
+    return failResult(state, 'NO_PENDING_EVENT', 'Không có sự kiện nào đang chờ xử lý.');
+  }
+  const choice = state.pendingEvent.choices.find((c) => c.id === choiceId);
+  if (!choice) {
+    return failResult(state, 'INVALID_EVENT_CHOICE', `Lựa chọn "${choiceId}" không hợp lệ.`);
+  }
+
+  const updatedCreator = applyEventEffect(state.creator, choice.effect);
+  const summaryText = `Sự kiện "${state.pendingEvent.title}" → ${choice.label}.`;
+  const workingState = appendLog(
+    {
+      ...state,
+      creator: updatedCreator,
+      pendingEvent: null,
+    },
+    'event',
+    summaryText,
+  );
+
+  if (updatedCreator.finances.cash < -updatedCreator.finances.debtLimit) {
+    return finalizeEndedRun(
+      workingState,
+      'bankruptcy',
+      'RESOLVE_EVENT',
+      'Phá sản do nợ vượt quá hạn mức chịu đựng!',
+    );
+  }
+  const vitalFailure = detectVitalFailure(updatedCreator);
+  if (vitalFailure) {
+    return finalizeEndedRun(
+      workingState,
+      vitalFailure,
+      'RESOLVE_EVENT',
+      vitalFailure === 'burnout'
+        ? 'Bạn bị Burnout sau biến cố!'
+        : 'Sức khỏe suy kiệt hoàn toàn sau biến cố!',
+    );
+  }
+
+  return okResult(workingState, {
+    actionType: 'RESOLVE_EVENT',
+    month: state.currentMonth,
+    summaryText,
+  });
+}
+
+function handleRespondBooking(state: RunState, accept: boolean): ActionResult {
+  const offer = state.pendingBookingOffer;
+  if (!offer) {
+    return failResult(state, 'NO_PENDING_BOOKING', 'Không có đề nghị Booking nào đang chờ.');
+  }
+
+  let nextAccepted = state.acceptedBookingOffers;
+  if (accept) {
+    nextAccepted = [...state.acceptedBookingOffers, offer].slice(
+      -BALANCE.monthly.maxAcceptedBookings,
+    );
+  }
+
+  const summaryText = accept
+    ? `Đã nhận Booking "${offer.title}" (${offer.payout} tiền — gắn vào clip và xếp khối QC để nhận).`
+    : `Đã từ chối Booking "${offer.title}".`;
+
+  const nextState = appendLog(
+    {
+      ...state,
+      pendingBookingOffer: null,
+      acceptedBookingOffers: nextAccepted,
+    },
+    'finance',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'RESPOND_BOOKING',
+    month: state.currentMonth,
+    summaryText,
+  });
+}
+
+function handleEndMonth(state: RunState): ActionResult {
+  const { creator: postUpkeepCreator, upkeepPaid } = applyEndOfMonthLifeCosts(state);
+  const endOfMonthState: RunState = {
+    ...state,
+    creator: postUpkeepCreator,
+    pendingBookingOffer: null,
+  };
+
+  // 1. Check end-of-month failure conditions
+  if (postUpkeepCreator.finances.cash < -postUpkeepCreator.finances.debtLimit) {
+    return finalizeEndedRun(
+      endOfMonthState,
+      'bankruptcy',
+      'END_MONTH',
+      `Phá sản ở Tháng ${state.currentMonth}: tiền mặt (${postUpkeepCreator.finances.cash}) tụt quá hạn mức nợ (-${postUpkeepCreator.finances.debtLimit}).`,
+      { upkeepPaid },
+    );
+  }
+  const vitalFailure = detectVitalFailure(postUpkeepCreator);
+  if (vitalFailure) {
+    return finalizeEndedRun(
+      endOfMonthState,
+      vitalFailure,
+      'END_MONTH',
+      vitalFailure === 'burnout'
+        ? `Burnout ở Tháng ${state.currentMonth}: áp lực tinh thần chạm ngưỡng 100!`
+        : `Suy kiệt sức khỏe ở Tháng ${state.currentMonth}: Health tụt về 0!`,
+      { upkeepPaid },
+    );
+  }
+
+  // 2. Check full 8-year career completion at end of Month 96
+  if (state.currentMonth >= DEFAULT_GAME_CONFIG.maxCareerMonths) {
+    return finalizeEndedRun(
+      endOfMonthState,
+      'career_completed',
+      'END_MONTH',
+      'Hoàn thành trọn vẹn 8 năm (96 tháng) sự nghiệp Content Creator trong vinh quang!',
+      { upkeepPaid },
+    );
+  }
+
+  // 3. Transition to next month
+  const nextMonth = state.currentMonth + 1;
+  const rng = createRng(state.rngState);
+
+  const refresh = applyStartOfMonthRefresh(postUpkeepCreator, nextMonth);
+  const nextTrend = generateMonthlyTrend(nextMonth, state.unlockedNiches, rng);
+  const unexpiredBookings = state.acceptedBookingOffers.filter(
+    (offer) => offer.expiresAtMonth >= nextMonth,
+  );
+
+  // New Year Development Card draft (Months 13, 25, 37, 49, 61, 73, 85)
+  const isNewYear = (nextMonth - 1) % 12 === 0;
+  const yearNumber = Math.floor((nextMonth - 1) / 12) + 1;
+  const triggeredDraft = isNewYear
+    ? draftDevelopmentCards(
+        refresh.creator,
+        `Chào đón Năm ${yearNumber}: Chọn 1 Thẻ Phát Triển định hình lối chơi!`,
+        rng,
+      )
+    : null;
+
+  let workingState: RunState = {
+    ...endOfMonthState,
+    rngState: rng.getState(),
+    currentMonth: nextMonth,
+    actionPointsRemaining: refresh.actionPoints,
+    creator: refresh.creator,
+    currentTrend: nextTrend,
+    acceptedBookingOffers: unexpiredBookings,
+    pendingDevelopmentDraft: triggeredDraft,
+  };
+
+  // Roll monthly random event & booking offer (skip event roll on New Year draft month to avoid double modal spam)
+  const triggeredEvent = triggeredDraft ? null : rollMonthlyRandomEvent(workingState, rng);
+  const triggeredBooking = rollMonthlyBookingOffer(refresh.creator, nextMonth, rng);
+
+  const summaryParts = [
+    `Sang Tháng ${nextMonth} (chi phí -${upkeepPaid}`,
+    refresh.salaryEarned > 0 ? `, lương/trợ cấp +${refresh.salaryEarned}` : '',
+    refresh.passiveIncomeEarned > 0 ? `, thụ động YT +${refresh.passiveIncomeEarned}` : '',
+    `). Trend: "${nextTrend.topicTitle}" (${nextTrend.hotNiche}).`,
+  ];
+  const summaryText = summaryParts.join('');
+
+  workingState = appendLog(
+    {
+      ...workingState,
+      rngState: rng.getState(),
+      pendingEvent: triggeredEvent,
+      pendingBookingOffer: triggeredBooking,
+    },
+    'system',
+    summaryText,
+  );
+
+  if (refresh.graduatedThisMonth) {
+    workingState = appendLog(
+      workingState,
+      'life',
+      '🎓 Chúc mừng tốt nghiệp Đại học! Bạn chính thức có trọn 3 AP/tháng làm Creator Full-time.',
+    );
+  }
+
+  return okResult(workingState, {
+    actionType: 'END_MONTH',
+    month: nextMonth,
+    summaryText,
+    upkeepPaid,
+    salaryEarned: refresh.salaryEarned,
+    passiveIncomeEarned: refresh.passiveIncomeEarned,
+    ...(triggeredEvent ? { triggeredEvent } : {}),
+    ...(triggeredBooking ? { triggeredBooking } : {}),
+    ...(triggeredDraft ? { triggeredDevelopmentDraft: triggeredDraft } : {}),
+  });
+}
+
+/**
+ * Single pure state-transition router for every `GameAction` in `RunState`.
+ */
+export function dispatchAction(state: RunState, action: GameAction): ActionResult {
+  if (state.isEnded) {
+    return failResult(state, 'RUN_ALREADY_ENDED', 'Kiếp chơi này đã kết thúc.');
+  }
+
+  if (
+    state.pendingDevelopmentDraft !== null &&
+    action.type !== 'PICK_DEVELOPMENT_CARD' &&
+    action.type !== 'RETIRE_RUN'
+  ) {
+    return failResult(
+      state,
+      'PENDING_DRAFT_REQUIRED',
+      'Vui lòng chọn 1 Thẻ Phát Triển trước khi thực hiện hành động khác.',
+    );
+  }
+
+  if (
+    state.pendingEvent !== null &&
+    action.type !== 'RESOLVE_EVENT' &&
+    action.type !== 'RETIRE_RUN'
+  ) {
+    return failResult(
+      state,
+      'PENDING_EVENT_REQUIRED',
+      'Vui lòng xử lý Sự kiện hiện tại trước khi tiếp tục.',
+    );
+  }
+
+  if (state.activeProduction !== null && !PRODUCTION_SESSION_ACTIONS.has(action.type)) {
+    return failResult(
+      state,
+      'PRODUCTION_IN_PROGRESS',
+      'Đang trong phiên quay/dựng clip — hãy hoàn tất hoặc xuất video trước.',
+    );
+  }
+
+  if (state.activeProduction === null && PRODUCTION_SESSION_ACTIONS.has(action.type)) {
+    return failResult(
+      state,
+      'NO_ACTIVE_PRODUCTION',
+      'Không có phiên sản xuất clip nào đang mở.',
+    );
+  }
+
+  switch (action.type) {
+    case 'PRODUCE_CONTENT_AUTO':
+      return handleProduceContentAuto(state, action);
+    case 'START_PRODUCTION':
+      return handleStartProduction(state, action);
+    case 'SUBMIT_FILMING':
+      return handleSubmitFilming(state, action);
+    case 'PLACE_EDIT_BLOCK': {
+      const session = state.activeProduction!;
+      if (session.phase !== 'editing' || !session.editGrid) {
+        return failResult(state, 'INVALID_PRODUCTION_PHASE', 'Chưa ở Pha Edit Xếp Gạch.');
+      }
+      const placed = placeBlockOnGrid(
+        session.editGrid,
+        action.payload.blockId,
+        action.payload.origin,
+      );
+      if (!placed.ok) {
+        return failResult(state, 'INVALID_BLOCK_PLACEMENT', placed.reason);
+      }
+      return okResult(
+        {
+          ...state,
+          activeProduction: { ...session, editGrid: placed.grid },
+        },
+        {
+          actionType: 'PLACE_EDIT_BLOCK',
+          month: state.currentMonth,
+          summaryText: `Đã đặt khối "${action.payload.blockId}" lên bảng dựng.`,
+        },
+      );
+    }
+    case 'REMOVE_EDIT_BLOCK': {
+      const session = state.activeProduction!;
+      if (session.phase !== 'editing' || !session.editGrid) {
+        return failResult(state, 'INVALID_PRODUCTION_PHASE', 'Chưa ở Pha Edit Xếp Gạch.');
+      }
+      const removed = removeBlockFromGrid(session.editGrid, action.payload.blockId);
+      if (!removed.ok) {
+        return failResult(state, 'INVALID_BLOCK_PLACEMENT', removed.reason);
+      }
+      return okResult(
+        {
+          ...state,
+          activeProduction: { ...session, editGrid: removed.grid },
+        },
+        {
+          actionType: 'REMOVE_EDIT_BLOCK',
+          month: state.currentMonth,
+          summaryText: `Đã nhấc khối "${action.payload.blockId}" về khay.`,
+        },
+      );
+    }
+    case 'ROTATE_TRAY_BLOCK': {
+      const session = state.activeProduction!;
+      if (session.phase !== 'editing' || !session.editGrid) {
+        return failResult(state, 'INVALID_PRODUCTION_PHASE', 'Chưa ở Pha Edit Xếp Gạch.');
+      }
+      const rotated = rotateTrayBlockInGrid(session.editGrid, action.payload.blockId);
+      if (!rotated.ok) {
+        return failResult(state, 'INVALID_PAYLOAD', rotated.reason);
+      }
+      return okResult(
+        {
+          ...state,
+          activeProduction: { ...session, editGrid: rotated.grid },
+        },
+        {
+          actionType: 'ROTATE_TRAY_BLOCK',
+          month: state.currentMonth,
+          summaryText: `Đã xoay khối "${action.payload.blockId}" 90°.`,
+        },
+      );
+    }
+    case 'AUTO_PACK_EDIT_GRID': {
+      const session = state.activeProduction!;
+      if (session.phase !== 'editing' || !session.editGrid) {
+        return failResult(state, 'INVALID_PRODUCTION_PHASE', 'Chưa ở Pha Edit Xếp Gạch.');
+      }
+      const packed = autoPackBlocks(session.editGrid, { prioritizeBooking: true });
+      return okResult(
+        {
+          ...state,
+          activeProduction: { ...session, editGrid: packed },
+        },
+        {
+          actionType: 'AUTO_PACK_EDIT_GRID',
+          month: state.currentMonth,
+          summaryText: '⚡ Đã tự động xếp tối ưu các khối vào bảng dựng.',
+        },
+      );
+    }
+    case 'FINISH_PRODUCTION':
+      return handleFinishProduction(state);
+    case 'TAKE_COURSE':
+      return performTakeCourse(state, action.payload.courseId);
+    case 'BUY_EQUIPMENT':
+      return performBuyEquipment(state, action.payload.slot, action.payload.targetTier);
+    case 'UPGRADE_ENVIRONMENT':
+      return performUpgradeEnvironment(state, action.payload.targetTier);
+    case 'SOCIALIZE':
+      return performSocialize(state, action.payload.relationship);
+    case 'BORROW_FROM_FAMILY':
+      return performBorrowFromFamily(state);
+    case 'QUIT_DAY_JOB':
+      return performQuitDayJob(state);
+    case 'REST':
+      return performRest(state, action.payload.option);
+    case 'SIDE_GIG':
+      return performSideGig(state);
+    case 'RESPOND_BOOKING':
+      return handleRespondBooking(state, action.payload.accept);
+    case 'PICK_DEVELOPMENT_CARD':
+      return handlePickDevelopmentCard(state, action.payload.cardId);
+    case 'RESOLVE_EVENT':
+      return handleResolveEvent(state, action.payload.choiceId);
+    case 'END_MONTH':
+      return handleEndMonth(state);
+    case 'RETIRE_RUN': {
+      if (state.currentMonth < DEFAULT_GAME_CONFIG.minRetireMonth) {
+        return failResult(
+          state,
+          'RETIREMENT_TOO_EARLY',
+          `Chỉ có thể Giải nghệ & Truyền nghề từ Tháng ${DEFAULT_GAME_CONFIG.minRetireMonth} trở đi.`,
+        );
+      }
+      return finalizeEndedRun(
+        state,
+        'retired_early',
+        'RETIRE_RUN',
+        `Chủ động Giải nghệ & Truyền nghề ở Tháng ${state.currentMonth}.`,
+      );
+    }
+  }
+}
