@@ -1,54 +1,99 @@
-import {
-  createInitialMetaState,
-  createNewRun,
-  formatCareerDate,
-  getEditGridSize,
-} from '@core/index';
+import { useEffect } from 'react';
+import { RasterAssetPreloader } from '@ui/components/SimsIcon';
+import { useGameEngine } from '@ui/hooks/useGameEngine';
+import { EndOfRunScreen } from '@ui/screens/EndOfRunScreen';
+import { LegacyShopScreen } from '@ui/screens/LegacyShopScreen';
+import { MainMenuScreen } from '@ui/screens/MainMenuScreen';
+import { RunDashboardScreen } from '@ui/screens/RunDashboardScreen';
 
-/**
- * Minimal Sprint 1 UI shell.
- * Owned by [UI] — replace with MainMenuScreen, RunDashboardScreen, Filming/Block-Edit Mini-games, EndOfRunScreen & LegacyShopScreen.
- */
 export function App() {
-  const previewMeta = createInitialMetaState();
-  const previewRun = createNewRun(previewMeta, {
-    creatorName: 'New Creator',
-    background: 'student',
-    startingNiche: 'gaming',
-    startingTalent: 'comedy',
-  });
-  const dateInfo = formatCareerDate(previewRun.currentMonth);
-  const gridSize = getEditGridSize(
-    previewRun.creator.equipment.computer,
-    previewRun.creator.skills.editing,
-  );
+  const {
+    catalog,
+    metaState,
+    runState,
+    unlockedNiches,
+    activeScreen,
+    toastMessage,
+    latestPublishedClip,
+    startNewRun,
+    continueRun,
+    navigateTo,
+    dispatch,
+    scoreGrid,
+    canPlaceBlock,
+    getUpgradeCost,
+    buyMetaUpgrade,
+    finishEndedRunToShop,
+    dismissPublishedClip,
+    dismissToast,
+  } = useGameEngine();
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => {
+      dismissToast();
+    }, 3400);
+    return () => window.clearTimeout(timer);
+  }, [dismissToast, toastMessage]);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 px-5 py-10">
-      <header className="space-y-1">
-        <span className="inline-block rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-medium text-indigo-300">
-          Sprint 1 · Architecture Ready
-        </span>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Creator Legacy</h1>
-        <p className="text-sm text-slate-400">
-          Giả lập cuộc sống &amp; sự nghiệp Content Creator đa ngành, Block-Edit &amp; Roguelite.
-        </p>
-      </header>
-
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-sm text-slate-300">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-          <span className="text-slate-400">
-            Kiếp #{previewRun.runNumber} · Bảng Edit {gridSize}×{gridSize}
-          </span>
-          <span className="font-medium text-emerald-400">{dateInfo.label}</span>
+    <div className="mx-auto min-h-[100dvh] w-full max-w-[430px] bg-[#F4F7FA] shadow-[0_0_40px_rgba(24,50,78,0.12)] sm:border-x sm:border-[#D4E0EC]">
+      <RasterAssetPreloader />
+      {/* Floating Non-blocking Toast Banner */}
+      {toastMessage && (
+        <div className="pointer-events-none fixed left-1/2 top-2.5 z-[60] w-full max-w-[400px] -translate-x-1/2 px-3">
+          <button
+            type="button"
+            onClick={dismissToast}
+            className={`pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-bold shadow-lg backdrop-blur-md ${
+              toastMessage.kind === 'error'
+                ? 'border-[#E8B4A6] bg-[#FDF1ED]/96 text-[#A33B1E]'
+                : 'border-[#C5DDF4] bg-white/96 text-[#1A2B3C]'
+            }`}
+          >
+            <span className="line-clamp-2">{toastMessage.text}</span>
+            <span className="shrink-0 text-[10px] text-[#5A6E82]">✕</span>
+          </button>
         </div>
-        <ul className="mt-3 space-y-1.5 text-xs text-slate-400">
-          <li>• Logic thuần TypeScript: <code className="text-slate-200">src/core/</code></li>
-          <li>• Giao diện Mobile-first: <code className="text-slate-200">src/ui/</code></li>
-          <li>• Hợp đồng dữ liệu chung: <code className="text-slate-200">src/types/</code></li>
-          <li>• Tài liệu &amp; Backlog: <code className="text-slate-200">docs/</code></li>
-        </ul>
-      </section>
-    </main>
+      )}
+
+      {activeScreen === 'dashboard' && runState ? (
+        <RunDashboardScreen
+          runState={runState}
+          catalog={catalog}
+          latestPublishedClip={latestPublishedClip}
+          onDispatch={(action) => {
+            dispatch(action);
+          }}
+          scoreGrid={scoreGrid}
+          canPlaceBlock={canPlaceBlock}
+          onDismissPublishedClip={dismissPublishedClip}
+          onBackToMenu={() => navigateTo('main_menu')}
+        />
+      ) : activeScreen === 'end_of_run' && runState ? (
+        <EndOfRunScreen
+          runState={runState}
+          onCommitAndOpenLegacyShop={finishEndedRunToShop}
+        />
+      ) : activeScreen === 'legacy_shop' ? (
+        <LegacyShopScreen
+          catalog={catalog}
+          metaState={metaState}
+          getUpgradeCost={getUpgradeCost}
+          onBuyUpgrade={buyMetaUpgrade}
+          onBackToMainMenu={() => navigateTo('main_menu')}
+        />
+      ) : (
+        <MainMenuScreen
+          catalog={catalog}
+          metaState={metaState}
+          existingRun={runState}
+          unlockedNiches={unlockedNiches}
+          onStartNewRun={startNewRun}
+          onContinueRun={continueRun}
+          onOpenLegacyShop={() => navigateTo('legacy_shop')}
+        />
+      )}
+    </div>
   );
 }
