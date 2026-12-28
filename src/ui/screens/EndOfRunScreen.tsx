@@ -1,4 +1,4 @@
-import { formatCareerDate } from '@core/index';
+import { DEFAULT_GAME_CONFIG, formatCareerDate } from '@core/index';
 import type { RunEndReason, RunState, RunSummary } from '@game-types/index';
 import {
   AVATAR_BY_MOOD,
@@ -210,7 +210,7 @@ export function EndOfRunScreen({
             val={summary.legacyBreakdown.fromMasteredNiches}
           />
           <BreakdownRow
-            label="Thưởng cột mốc hoàn thành (Năm 5 / Năm 8)"
+            label={`Thưởng cột mốc hoàn thành (Năm ${Math.round(DEFAULT_GAME_CONFIG.careerMilestoneMonths / 12)} / Năm ${DEFAULT_GAME_CONFIG.maxYears ?? Math.round(DEFAULT_GAME_CONFIG.maxCareerMonths / 12)})`}
             val={summary.legacyBreakdown.completionBonus}
           />
           <div className="flex items-center justify-between border-t border-[#DCE4EE] pt-2 text-sm font-extrabold text-[#1A2B3C]">

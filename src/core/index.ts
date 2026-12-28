@@ -12,6 +12,7 @@ import { REST_OPTIONS, SIDE_GIG } from './data/lifeSim';
 import { MEALS } from './data/meals';
 import { getNiche } from './data/niches';
 import { createNewRun } from './engine/createRun';
+import { getEnvironmentSleepStaminaBonus } from './engine/dayCycle';
 import {
   autoPackBlocks,
   canPlaceBlock,
@@ -80,6 +81,7 @@ export {
   getEditGridSizeForScope,
   getEffectiveCourseCost,
   getEffectiveEquipmentCost,
+  getEnvironmentSleepStaminaBonus,
   getFamilyLoanAmount,
   getMasteredNiches,
   getMatchingFilmingIncidents,

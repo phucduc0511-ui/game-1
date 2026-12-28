@@ -62,9 +62,7 @@ export function App() {
           runState={runState}
           catalog={catalog}
           latestPublishedClip={latestPublishedClip}
-          onDispatch={(action) => {
-            dispatch(action);
-          }}
+          onDispatch={(action) => dispatch(action)}
           scoreGrid={scoreGrid}
           canPlaceBlock={canPlaceBlock}
           onDismissPublishedClip={dismissPublishedClip}

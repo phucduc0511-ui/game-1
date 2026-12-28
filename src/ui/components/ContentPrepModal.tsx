@@ -5,6 +5,7 @@ import {
   getProductionStaminaCost,
 } from '@core/index';
 import type {
+  ActionResult,
   ContentDraftInput,
   GameAction,
   GameCatalog,
@@ -25,7 +26,7 @@ import {
 interface ContentPrepModalProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
-  readonly onDispatch: (action: GameAction) => void;
+  readonly onDispatch: (action: GameAction) => ActionResult | null | void;
   readonly onOpenSourceFilming: () => void;
   readonly onOpenSourceLibrary: () => void;
   readonly onClose: () => void;
@@ -84,14 +85,14 @@ export function ContentPrepModal({
 
   const handleStartManual = () => {
     if (!canProduce) return;
-    onDispatch({ type: 'START_PRODUCTION', payload: currentDraft });
-    onClose();
+    const res = onDispatch({ type: 'START_PRODUCTION', payload: currentDraft });
+    if (!res || res.ok) onClose();
   };
 
   const handleAutoProduce = () => {
     if (!canProduce) return;
-    onDispatch({ type: 'PRODUCE_CONTENT_AUTO', payload: currentDraft });
-    onClose();
+    const res = onDispatch({ type: 'PRODUCE_CONTENT_AUTO', payload: currentDraft });
+    if (!res || res.ok) onClose();
   };
 
   return (

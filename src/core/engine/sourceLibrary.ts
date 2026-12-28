@@ -336,14 +336,29 @@ export function performFilmSource(
   }
 
   const rng = createRng(state.rngState);
-  const miniGameRoll = rng.range(0.35, 0.95);
-  const miniResult = scoreContextMiniGame(input.context, miniGameRoll, state.creator);
+  const miniScore =
+    typeof input.miniGameScore === 'number' && Number.isFinite(input.miniGameScore)
+      ? clamp(Math.round(input.miniGameScore), 15, 100)
+      : scoreContextMiniGame(input.context, rng.range(0.35, 0.95), state.creator).score;
+  const incidentScoreBonus =
+    typeof input.incidentScoreBonus === 'number' && Number.isFinite(input.incidentScoreBonus)
+      ? clamp(Math.round(input.incidentScoreBonus), -25, 25)
+      : 0;
+  const incidentEnergyDelta =
+    typeof input.incidentEnergyDelta === 'number' && Number.isFinite(input.incidentEnergyDelta)
+      ? clamp(Math.round(input.incidentEnergyDelta), -25, 15)
+      : 0;
+  const incidentStressDelta =
+    typeof input.incidentStressDelta === 'number' && Number.isFinite(input.incidentStressDelta)
+      ? clamp(Math.round(input.incidentStressDelta), -20, 30)
+      : 0;
 
   const favoredBonus = ctxDef.favoredNiches.includes(input.niche) ? ctxDef.favoredNicheBonus : 0;
   const gearBonus = Math.round(totalEquipmentQualityBonus(state.creator) * 0.25);
   const quality = clamp(
     Math.round(
-      miniResult.score * 0.65 +
+      miniScore * 0.65 +
+        incidentScoreBonus +
         ctxDef.baseQualityBonus +
         favoredBonus +
         supplyOpt.qualityBonus * 0.5 +
@@ -372,10 +387,12 @@ export function performFilmSource(
     lockedRotation: shapeInfo.lockedRotation,
   };
 
-  const stressGain = adjustStressDelta(
-    state.creator,
-    Math.max(0, Math.round(nicheDef.baseStressCost * 0.6)) + (isDrama ? 4 : 0),
-  );
+  const rawStressGain =
+    Math.max(0, Math.round(nicheDef.baseStressCost * 0.6)) +
+    (isDrama ? 4 : 0) +
+    incidentStressDelta;
+  const stressGain =
+    rawStressGain > 0 ? adjustStressDelta(state.creator, rawStressGain) : rawStressGain;
   const healthLoss = Math.max(0, Math.round(nicheDef.baseHealthCost * 0.5));
 
   let workingState: RunState = {
@@ -385,7 +402,7 @@ export function performFilmSource(
     creator: {
       ...state.creator,
       vitals: patchVitals(state.creator, {
-        staminaDelta: -ctxDef.staminaCost,
+        staminaDelta: -ctxDef.staminaCost + incidentEnergyDelta,
         hungerDelta: -ctxDef.hungerCost,
         healthDelta: -healthLoss,
         stressDelta: stressGain,
@@ -413,7 +430,9 @@ export function performFilmSource(
   }
 
   const summaryText = `Quay Source "${createdSource.label}" (Chất lượng ${quality}/100, -${ctxDef.staminaCost} Thể lực${daysSpent > 0 ? `, tốn ${daysSpent} ngày` : ''}) → lưu ổ cứng (${workingState.sourceLibrary?.length ?? 0}/${maxStorage}).`;
-  workingState = appendLog(workingState, 'content', summaryText);
+  if (!workingState.isEnded) {
+    workingState = appendLog(workingState, 'content', summaryText);
+  }
 
   return okResult(workingState, {
     actionType: 'FILM_SOURCE',

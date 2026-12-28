@@ -43,17 +43,22 @@ export function LifeSocialPanel({
 
   const bgDef = catalog.backgrounds.find((b) => b.id === creator.background);
   const reservedStamina = bgDef?.reservedStaminaPerDay ?? 0;
+  const studentBg = catalog.backgrounds.find((b) => b.id === 'student');
+  const officeBg = catalog.backgrounds.find((b) => b.id === 'office_worker');
+  const studentGradMonth = studentBg?.graduationMonth ?? 36;
+  const studentDiscountPct = Math.round((1 - (studentBg?.courseCostMultiplier ?? 0.75)) * 100);
+  const officeMonthlyStress = officeBg?.monthlyStressDelta ?? 6;
 
   const employmentBadge =
     creator.employmentStatus === 'student'
       ? {
           title: 'Sinh viên Đại học (Đang đi học)',
-          desc: `Trừ ${reservedStamina} Thể lực đi học mỗi sáng khi ngủ qua ngày, tự tốt nghiệp sau Tháng 36. Đang giảm 25% học phí Kỹ năng.`,
+          desc: `Trừ ${reservedStamina} Thể lực đi học mỗi sáng khi ngủ qua ngày, tự tốt nghiệp sau Tháng ${studentGradMonth}. Đang giảm ${studentDiscountPct}% học phí Kỹ năng.`,
         }
       : creator.employmentStatus === 'office_worker'
         ? {
             title: 'Nhân viên Văn phòng (8 tiếng/ngày)',
-            desc: `Lương cứng +$${creator.finances.monthlySalary}/tháng nhưng trừ ${reservedStamina} Thể lực hồi mỗi sáng & +6 Stress/tháng.`,
+            desc: `Lương cứng +$${creator.finances.monthlySalary}/tháng nhưng trừ ${reservedStamina} Thể lực hồi mỗi sáng & +${officeMonthlyStress} Stress/tháng.`,
           }
         : {
             title: 'Content Creator Toàn Thời Gian (Full-time)',

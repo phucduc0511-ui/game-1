@@ -1021,8 +1021,20 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
     }
     case 'FINISH_PRODUCTION':
       return handleFinishProduction(state);
-    case 'FILM_SOURCE':
-      return performFilmSource(state, action.payload, handleEndMonth);
+    case 'FILM_SOURCE': {
+      const res = performFilmSource(state, action.payload, handleEndMonth);
+      if (res.ok && !res.state.isEnded) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100 sau buổi quay Source.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0 sau buổi quay Source.';
+          return finalizeEndedRun(res.state, vitalFailure, 'FILM_SOURCE', reasonLabel);
+        }
+      }
+      return res;
+    }
     case 'DELETE_SOURCE':
       return performDeleteSource(state, action.payload.sourceId);
     case 'START_EDIT_FROM_SOURCES':

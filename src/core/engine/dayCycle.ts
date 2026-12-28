@@ -171,7 +171,7 @@ export function applyOvernightSleepToCreator(creator: CreatorState): {
     : 0;
   const baseRecovery =
     BALANCE.dayCycle.sleepBaseStaminaRestore +
-    Math.round(env.monthlyEnergyRecovery * 0.4) +
+    getEnvironmentSleepStaminaBonus(env.monthlyEnergyRecovery) +
     ironBodyBonus -
     reservedDailyStamina;
   const effectiveRecovery = Math.max(
@@ -203,9 +203,14 @@ export function applyOvernightSleepToCreator(creator: CreatorState): {
   };
 }
 
+/** Daily overnight stamina recovery bonus contributed by the room/studio environment. */
+export function getEnvironmentSleepStaminaBonus(monthlyEnergyRecovery: number): number {
+  return Math.round(monthlyEnergyRecovery * 0.4);
+}
+
 /**
  * Advances `days` calendar days (default 1). Whenever `currentDay` passes `daysPerMonth` (28),
- * triggers `settleMonthEnd` and resets to Day 1 of the next month.
+ * triggers `settleMonthEnd` and resets to Day 1 of the next month (unless the run ended on Day 28).
  */
 export function advanceCalendarDays(
   state: RunState,
@@ -258,8 +263,11 @@ export function advanceCalendarDays(
           staminaRecoveredTotal,
         };
       }
+      if (monthRes.state.isEnded) {
+        current = monthRes.state;
+        break;
+      }
       current = { ...monthRes.state, currentDay: 1 };
-      if (current.isEnded) break;
     } else {
       current = { ...current, currentDay: nextDay };
     }

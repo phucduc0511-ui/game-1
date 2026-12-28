@@ -90,6 +90,14 @@ export interface FilmSourceInput {
   readonly niche: NicheId;
   readonly role: SourceRole;
   readonly supplyTier: SupplyTier;
+  /** Optional 0..100 score from ContextFilmingMiniGames (clamped safely in Core) */
+  readonly miniGameScore?: number;
+  /** Optional score modifier from chosen FilmingIncident option */
+  readonly incidentScoreBonus?: number;
+  /** Optional stamina/energy modifier from chosen FilmingIncident option */
+  readonly incidentEnergyDelta?: number;
+  /** Optional stress modifier from chosen FilmingIncident option */
+  readonly incidentStressDelta?: number;
 }
 
 export interface EditFromSourcesInput {
@@ -155,6 +163,7 @@ export type AdjacencyRuleId =
   | 'drama_hook_viral'
   | 'outdoor_broll_cinematic'
   | 'booking_hook_penalty'
+  | 'booking_drama_penalty'
   | 'booking_aroll_safe'
   | 'same_role_clutter_penalty';
 

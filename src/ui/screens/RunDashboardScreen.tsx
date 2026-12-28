@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BALANCE } from '@core/index';
 import type {
+  ActionResult,
   ContentPerformanceResult,
   EditBlock,
   EditGridScoreBreakdown,
@@ -51,7 +52,7 @@ interface RunDashboardScreenProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
   readonly latestPublishedClip: ContentPerformanceResult | null;
-  readonly onDispatch: (action: GameAction) => void;
+  readonly onDispatch: (action: GameAction) => ActionResult | null | void;
   readonly scoreGrid: (grid: EditGridState) => EditGridScoreBreakdown;
   readonly canPlaceBlock: (
     grid: EditGridState,
@@ -163,7 +164,7 @@ export function RunDashboardScreen({
             <DockCircleButton
               id="dock-btn-produce"
               iconKind="produce"
-              label="Quay Source"
+              label="Quay"
               bg="#46B94E"
               hero
               onClick={() => setOpenSheet('source_filming')}

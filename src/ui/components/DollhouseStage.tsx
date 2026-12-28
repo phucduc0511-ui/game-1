@@ -1,3 +1,4 @@
+import { getEnvironmentSleepStaminaBonus } from '@core/index';
 import type { EnvironmentDefinition, RunState } from '@game-types/index';
 import {
   DOLLHOUSE_MAP_ASSET,
@@ -199,7 +200,8 @@ export function DollhouseStage({
               </h3>
               <p className="text-[11px] text-[#5A6E82]">
                 Chi phí thuê: ${runState.creator.finances.monthlyUpkeep}/tháng · Hồi +
-                {currentEnvironment?.monthlyEnergyRecovery ?? 28} Thể lực
+                {getEnvironmentSleepStaminaBonus(currentEnvironment?.monthlyEnergyRecovery ?? 28)}{' '}
+                Thể lực/đêm
               </p>
             </div>
 

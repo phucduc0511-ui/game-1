@@ -285,7 +285,7 @@ function evaluateRolePair(roleA: SourceRole, roleB: SourceRole): AdjacencyPairEv
       };
     case 'booking+drama':
       return {
-        ruleId: 'booking_hook_penalty',
+        ruleId: 'booking_drama_penalty',
         label: 'Drama chạm Quảng cáo: Nhãn hàng phật ý! (-Uy tín & hiệu quả QC)',
         scoreDelta: -12,
         isPenalty: true,

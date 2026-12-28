@@ -173,7 +173,7 @@ export function simulateContentPerformance(
   const adjacencyViralBonus = adjacencyLogs.reduce((sum, log) => sum + (log.viralBonus ?? 0), 0);
   const hasDramaHookCombo = adjacencyLogs.some((log) => log.ruleId === 'drama_hook_viral');
   const hasDramaBookingConflict = adjacencyLogs.some(
-    (log) => log.isPenalty && log.label.includes('Drama chạm Quảng cáo'),
+    (log) => log.ruleId === 'booking_drama_penalty',
   );
 
   let bookingPayout = 0;

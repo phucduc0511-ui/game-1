@@ -118,7 +118,9 @@ export function performTakeCourse(
   }
 
   const summaryText = `Hoàn thành "${course.name}" (${daysSpent} ngày): +${effectiveGain} ${course.targetSkill} (-${effectiveCost} tiền, -${staminaCost} Thể lực).`;
-  workingState = appendLog(workingState, 'upgrade', summaryText);
+  if (!workingState.isEnded) {
+    workingState = appendLog(workingState, 'upgrade', summaryText);
+  }
 
   return okResult(workingState, {
     actionType: 'TAKE_COURSE',

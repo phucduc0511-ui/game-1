@@ -213,7 +213,7 @@ export function MainMenuScreen({
                       )}
                       {bg.courseCostMultiplier < 1 && (
                         <span className="rounded-full bg-[#ECF6F9] px-2 py-0.5 text-[10px] font-bold text-[#216175]">
-                          -25% Học phí
+                          -{Math.round((1 - bg.courseCostMultiplier) * 100)}% Học phí
                         </span>
                       )}
                     </div>

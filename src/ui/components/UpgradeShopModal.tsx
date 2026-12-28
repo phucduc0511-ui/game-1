@@ -4,6 +4,7 @@ import {
   getEditGridSize,
   getEffectiveCourseCost,
   getEffectiveEquipmentCost,
+  getEnvironmentSleepStaminaBonus,
 } from '@core/index';
 import type {
   EquipmentSlot,
@@ -327,7 +328,8 @@ export function UpgradeShopModal({
                       <div>
                         <div className="text-xs font-extrabold text-[#1A2B3C]">{env.name}</div>
                         <div className="text-[11px] font-semibold text-[#5A6E82]">
-                          Sinh hoạt phí: ${env.monthlyUpkeep}/tháng · Hồi +{env.monthlyEnergyRecovery} Thể lực
+                          Sinh hoạt phí: ${env.monthlyUpkeep}/tháng · Hồi +
+                          {getEnvironmentSleepStaminaBonus(env.monthlyEnergyRecovery)} Thể lực/đêm
                         </div>
                       </div>
                       {isCurrent ? (

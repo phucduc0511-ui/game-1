@@ -4,6 +4,7 @@ import {
   getMatchingFilmingIncidents,
 } from '@core/index';
 import type {
+  ActionResult,
   FilmingContext,
   FilmingIncident,
   GameAction,
@@ -28,7 +29,7 @@ import {
 interface SourceFilmingModalProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
-  readonly onDispatch: (action: GameAction) => void;
+  readonly onDispatch: (action: GameAction) => ActionResult | null | void;
   readonly onOpenStorage: () => void;
   readonly onOpenQuickClip: () => void;
   readonly onClose: () => void;
@@ -130,23 +131,42 @@ export function SourceFilmingModal({
     if (matchedIncident) {
       setStep('incident');
     } else {
-      onDispatch({
+      const res = onDispatch({
         type: 'FILM_SOURCE',
-        payload: { context, niche, role, supplyTier },
+        payload: {
+          context,
+          niche,
+          role,
+          supplyTier,
+          miniGameScore: outcome.score,
+        },
       });
-      setSavedAsDrama(false);
-      setStep('saved');
+      if (!res || res.ok) {
+        setSavedAsDrama(false);
+        setStep('saved');
+      }
     }
   };
 
   const handleResolveIncidentOption = (opt: StudioIncidentOption) => {
     const finalRole: SourceRole = opt.filmAsDrama ? 'drama' : role;
-    onDispatch({
+    const res = onDispatch({
       type: 'FILM_SOURCE',
-      payload: { context, niche, role: finalRole, supplyTier },
+      payload: {
+        context,
+        niche,
+        role: finalRole,
+        supplyTier,
+        ...(miniOutcome ? { miniGameScore: miniOutcome.score } : {}),
+        incidentScoreBonus: opt.scoreBonus,
+        incidentEnergyDelta: opt.energyDelta,
+        incidentStressDelta: opt.stressDelta,
+      },
     });
-    setSavedAsDrama(Boolean(opt.filmAsDrama));
-    setStep('saved');
+    if (!res || res.ok) {
+      setSavedAsDrama(Boolean(opt.filmAsDrama));
+      setStep('saved');
+    }
   };
 
   const handleShootAnother = () => {
