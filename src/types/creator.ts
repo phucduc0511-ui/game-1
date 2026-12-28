@@ -86,6 +86,8 @@ export interface CreatorState {
   readonly vitals: CreatorVitals;
   readonly finances: CreatorFinances;
   readonly relationships: RelationshipMap;
+  /** Optional last month each relationship was interacted with (for neglect decay tracking) */
+  readonly lastSocialMonth?: RelationshipMap;
   readonly skills: CreatorSkills;
   readonly equipment: EquipmentLoadout;
   readonly environmentTier: EnvironmentTier;

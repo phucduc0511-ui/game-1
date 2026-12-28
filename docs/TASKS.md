@@ -15,7 +15,7 @@
 ## Nhóm 1: `[GAMEPLAY]` — Logic Lõi & Cân Bằng (`src/core/`)
 
 ### `[GAMEPLAY-01]` Seeded RNG & Dữ liệu tĩnh Catalog Sprint 1
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `src/types/*`
 - **Phạm vi file:**
@@ -32,7 +32,7 @@
   - Toàn bộ dữ liệu khớp tuyệt đối interface trong `src/types/*`.
 
 ### `[GAMEPLAY-02]` Engine Pha Quay & Mini-game Edit Xếp Gạch (`2×2` → `5×5`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-01]`
 - **Phạm vi file:**
@@ -45,7 +45,7 @@
   - Hỗ trợ chế độ **Làm Nhanh (Auto)** trả thẳng điểm hoàn thiện hợp lý mà không phải chơi thủ công.
 
 ### `[GAMEPLAY-03]` Bộ Mô phỏng Hiệu suất Clip, Fan cứng, Đa ngành & Booking
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-02]`
 - **Phạm vi file:**
@@ -57,7 +57,7 @@
   - Nếu clip có gắn Booking và đã xếp khối Booking lọt vào bảng Edit → chi trả tiền Booking; với Booking mạo hiểm, quay xác suất bóc phốt ảnh hưởng `brandReputation` & `stress`.
 
 ### `[GAMEPLAY-04]` Hệ thống Life Sim (Công việc, Quan hệ Xã hội, Nâng cấp) & Vòng lặp Tháng
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-03]`
 - **Phạm vi file:**
@@ -71,7 +71,7 @@
   - Xử lý chuyển tháng, rút **Thẻ Phát Triển (1 trong 3)** vào đầu mỗi năm & cột mốc lớn, kích hoạt Sự kiện Đời thực + Đề nghị Booking, và kiểm tra đủ 5 điều kiện kết thúc kiếp (`bankruptcy`, `burnout`, `health_collapse`, `retired_early`, `career_completed` ở Tháng 96).
 
 ### `[GAMEPLAY-05]` Hệ thống Roguelite (Điểm Di Sản, Cây Kế Thừa, Mở khóa Ngành & Facade)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-04]`
 - **Phạm vi file:**
@@ -89,7 +89,7 @@
 ## Nhóm 2: `[UI]` — Giao diện Mobile-first Thân thiện Người Mới (`src/ui/`)
 
 ### `[UI-01]` Cầu nối Engine & Lưu trữ Tách biệt (`localStorage`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `src/types/*`, `src/core/index.ts`
 - **Phạm vi file:**
@@ -100,7 +100,7 @@
   - Hỗ trợ điều phối cả phiên **Production Session** (Pha Quay → Pha Edit Xếp Gạch → Chốt clip).
 
 ### `[UI-02]` Màn hình Chính & Khởi tạo Kiếp Mới
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P1
 - **Phụ thuộc:** `[UI-01]`
 - **Phạm vi file:**
@@ -110,7 +110,7 @@
   - Cho phép nhập tên, chọn **Hoàn cảnh xuất phát** (Sinh viên / Văn phòng / Tự do), chọn **Ngành mở đầu** (chỉ hiện mở khóa các ngành đã mở bằng Di Sản), chọn **Sở trường cá nhân**, và xem rõ buff Di Sản kế thừa.
 
 ### `[UI-03]` Bảng điều khiển Chơi chính (`RunDashboard`), Đời sống & Thẻ Phát Triển
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[UI-01]`
 - **Phạm vi file:**
@@ -127,7 +127,7 @@
   - Modal **Chọn 1 trong 3 Thẻ Phát Triển** đẹp mắt khi sang năm mới/đạt cột mốc; Modal Sự kiện & Booking (có nhãn cảnh báo rõ Booking mạo hiểm).
 
 ### `[UI-04]` Luồng Mini-game Quay & Edit Xếp Gạch (`2×2` → `5×5`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[UI-01]`
 - **Phạm vi file:**
@@ -140,7 +140,7 @@
   - `EditGridMiniGame` hiển thị lưới vuông `2×2` → `5×5` trực quan kiểu Block Blast: chạm chọn khối ở khay dưới (Cảnh quay / Hiệu ứng / Nhạc / Booking) → chạm ô đặt vào lưới, hỗ trợ **Xoay 90°**, chạm lại để nhấc ra, hiển thị nổi bật hiệu ứng kín hàng/cột & **⚡ Tự Xếp (Auto)**, bấm **"Xuất Video"** xem điểm `0–100` & hạng `D..SS`.
 
 ### `[UI-05]` Màn hình Tổng kết Kiếp & Cửa hàng Di Sản (`LegacyShop`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P1
 - **Phụ thuộc:** `[UI-01]`
 - **Phạm vi file:**

@@ -17,16 +17,6 @@ import type {
   RunState,
   TurnReport,
 } from '@game-types/index';
-import { MOCK_CATALOG } from '@ui/mocks/mockCatalog';
-import {
-  applyMockMetaToNewRun,
-  canPlaceBlockOnGrid,
-  commitRunToMetaMock,
-  dispatchActionMockFallback,
-  getMetaUpgradeCostMock,
-  purchaseMetaUpgradeMock,
-  scoreEditGridMock,
-} from '@ui/mocks/mockEngineFallback';
 
 const META_STORAGE_KEY = 'creator_legacy_meta_v1';
 const RUN_STORAGE_KEY = 'creator_legacy_run_v1';
@@ -63,7 +53,6 @@ function loadStoredRun(): RunState | null {
 
 export interface UseGameEngineReturn {
   readonly catalog: GameCatalog;
-  readonly isMockPreviewMode: boolean;
   readonly metaState: MetaSaveState;
   readonly runState: RunState | null;
   readonly unlockedNiches: ReadonlyArray<NicheId>;
@@ -88,9 +77,7 @@ export interface UseGameEngineReturn {
 }
 
 export function useGameEngine(): UseGameEngineReturn {
-  const coreCatalog = useMemo(() => gameEngine.getCatalog(), []);
-  const isMockPreviewMode = coreCatalog.backgrounds.length === 0;
-  const catalog: GameCatalog = isMockPreviewMode ? MOCK_CATALOG : coreCatalog;
+  const catalog = useMemo(() => gameEngine.getCatalog(), []);
 
   const [metaState, setMetaState] = useState<MetaSaveState>(() => loadStoredMeta());
   const [runState, setRunState] = useState<RunState | null>(() => loadStoredRun());
@@ -134,19 +121,16 @@ export function useGameEngine(): UseGameEngineReturn {
   const startNewRun = useCallback(
     (options: NewRunOptions) => {
       const seed = options.seed ?? Math.floor(Date.now() % 1_000_000) + 1;
-      const baseRun = gameEngine.createNewRun(metaState, { ...options, seed });
-      const hydratedRun = isMockPreviewMode
-        ? applyMockMetaToNewRun(baseRun, metaState)
-        : baseRun;
-      setRunState(hydratedRun);
+      const newRun = gameEngine.createNewRun(metaState, { ...options, seed });
+      setRunState(newRun);
       setLatestPublishedClip(null);
       setToastMessage({
         kind: 'info',
-        text: `Bắt đầu Kiếp #${hydratedRun.runNumber} cùng ${hydratedRun.creator.name}!`,
+        text: `Bắt đầu Kiếp #${newRun.runNumber} cùng ${newRun.creator.name}!`,
       });
       setActiveScreen('dashboard');
     },
-    [isMockPreviewMode, metaState],
+    [metaState],
   );
 
   const continueRun = useCallback(() => {
@@ -170,82 +154,56 @@ export function useGameEngine(): UseGameEngineReturn {
   const dispatch = useCallback(
     (action: GameAction): ActionResult | null => {
       if (!runState) return null;
-      const coreResult = gameEngine.dispatchAction(runState, action);
-      const finalResult =
-        !coreResult.ok && coreResult.errorCode === 'NOT_IMPLEMENTED'
-          ? dispatchActionMockFallback(runState, action)
-          : coreResult;
+      const result = gameEngine.dispatchAction(runState, action);
 
-      if (finalResult.ok) {
-        setRunState(finalResult.state);
-        handleTurnReport(finalResult.report);
-        if (finalResult.state.isEnded) {
+      if (result.ok) {
+        setRunState(result.state);
+        handleTurnReport(result.report);
+        if (result.state.isEnded) {
           setActiveScreen('end_of_run');
         }
       } else {
-        setToastMessage({ kind: 'error', text: finalResult.message });
+        setToastMessage({ kind: 'error', text: result.message });
       }
-      return finalResult;
+      return result;
     },
     [handleTurnReport, runState],
   );
 
   const scoreGrid = useCallback(
-    (grid: EditGridState): EditGridScoreBreakdown => {
-      const coreScore = gameEngine.scoreEditGrid(grid);
-      if (coreScore.occupiedCells === 0 && grid.placed.length > 0) {
-        return scoreEditGridMock(grid);
-      }
-      return coreScore;
-    },
+    (grid: EditGridState): EditGridScoreBreakdown => gameEngine.scoreEditGrid(grid),
     [],
   );
 
   const canPlaceBlock = useCallback(
     (grid: EditGridState, block: EditBlock, origin: GridCoordinate): boolean =>
-      isMockPreviewMode
-        ? canPlaceBlockOnGrid(grid, block, origin)
-        : coreCanPlaceBlock(grid, block, origin),
-    [isMockPreviewMode],
+      coreCanPlaceBlock(grid, block, origin),
+    [],
   );
 
   const getUpgradeCost = useCallback(
-    (upgradeId: MetaUpgradeId): number => {
-      const coreCost = gameEngine.getMetaUpgradeCost(metaState, upgradeId);
-      if (coreCost === 0 && isMockPreviewMode) {
-        return getMetaUpgradeCostMock(metaState, upgradeId);
-      }
-      return coreCost;
-    },
-    [isMockPreviewMode, metaState],
+    (upgradeId: MetaUpgradeId): number => gameEngine.getMetaUpgradeCost(metaState, upgradeId),
+    [metaState],
   );
 
   const buyMetaUpgrade = useCallback(
     (upgradeId: MetaUpgradeId): MetaPurchaseResult => {
-      const coreRes = gameEngine.purchaseMetaUpgrade(metaState, upgradeId);
-      const finalRes =
-        !coreRes.ok && coreRes.errorCode === 'UNKNOWN_UPGRADE'
-          ? purchaseMetaUpgradeMock(metaState, upgradeId)
-          : coreRes;
+      const result = gameEngine.purchaseMetaUpgrade(metaState, upgradeId);
 
-      if (finalRes.ok) {
-        setMetaState(finalRes.metaState);
+      if (result.ok) {
+        setMetaState(result.metaState);
         setToastMessage({ kind: 'info', text: 'Đã nâng cấp Cây Kế Thừa thành công!' });
-      } else if (finalRes.message) {
-        setToastMessage({ kind: 'error', text: finalRes.message });
+      } else if (result.message) {
+        setToastMessage({ kind: 'error', text: result.message });
       }
-      return finalRes;
+      return result;
     },
     [metaState],
   );
 
   const finishEndedRunToShop = useCallback(() => {
     if (runState && runState.isEnded) {
-      const coreCommitted = gameEngine.commitRunToMeta(metaState, runState);
-      const nextMeta =
-        coreCommitted === metaState && coreCommitted.totalRunsCompleted === metaState.totalRunsCompleted
-          ? commitRunToMetaMock(metaState, runState)
-          : coreCommitted;
+      const nextMeta = gameEngine.commitRunToMeta(metaState, runState);
       setMetaState(nextMeta);
       setRunState(null);
     }
@@ -262,7 +220,6 @@ export function useGameEngine(): UseGameEngineReturn {
 
   return {
     catalog,
-    isMockPreviewMode,
     metaState,
     runState,
     unlockedNiches,
