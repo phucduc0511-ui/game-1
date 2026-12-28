@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { getEditGridSize } from '@core/index';
+import {
+  getEditGridSize,
+  getEffectiveCourseCost,
+  getEffectiveEquipmentCost,
+} from '@core/index';
 import type {
   EquipmentSlot,
   EquipmentTier,
@@ -138,30 +142,43 @@ export function UpgradeShopModal({
                     </div>
                   </div>
 
-                  {nextItem ? (
-                    <div className="mt-2 flex items-center justify-between gap-3 border-t border-[#E4ECF5] pt-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#1A2B3C]">
-                          Bậc {nextItem.tier}: {nextItem.name}
+                  {nextItem ? (() => {
+                    const effectiveEquipCost = getEffectiveEquipmentCost(creator, nextItem.cost);
+                    const hasEquipDiscount = effectiveEquipCost < nextItem.cost;
+                    return (
+                      <div className="mt-2 flex items-center justify-between gap-3 border-t border-[#E4ECF5] pt-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#1A2B3C]">
+                            Bậc {nextItem.tier}: {nextItem.name}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#5A6E82]">{nextItem.description}</p>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#5A6E82]">{nextItem.description}</p>
+                        <button
+                          type="button"
+                          id={`btn-buy-equip-${slot}`}
+                          disabled={creator.finances.cash < effectiveEquipCost}
+                          onClick={() =>
+                            onDispatch({
+                              type: 'BUY_EQUIPMENT',
+                              payload: { slot, targetTier: nextItem.tier },
+                            })
+                          }
+                          className="sims-btn-green shrink-0 rounded-xl px-3 py-2 text-xs font-extrabold"
+                        >
+                          {hasEquipDiscount ? (
+                            <span className="flex items-center gap-1">
+                              <span className="text-[10px] line-through opacity-75">
+                                ${nextItem.cost}
+                              </span>
+                              <span>${effectiveEquipCost}</span>
+                            </span>
+                          ) : (
+                            `$${effectiveEquipCost}`
+                          )}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        id={`btn-buy-equip-${slot}`}
-                        disabled={creator.finances.cash < nextItem.cost}
-                        onClick={() =>
-                          onDispatch({
-                            type: 'BUY_EQUIPMENT',
-                            payload: { slot, targetTier: nextItem.tier },
-                          })
-                        }
-                        className="sims-btn-green shrink-0 rounded-xl px-3 py-2 text-xs font-extrabold"
-                      >
-                        ${nextItem.cost}
-                      </button>
-                    </div>
-                  ) : (
+                    );
+                  })() : (
                     <p className="mt-2 text-[11px] font-bold text-[#2D8D35]">
                       ✓ Đã đạt cấp thiết bị tối đa (Tier 3)!
                     </p>
@@ -192,19 +209,19 @@ export function UpgradeShopModal({
 
               {creator.passiveModifiers.courseCostMultiplier < 1 && (
                 <div className="rounded-xl border border-[#C6E6D0] bg-[#EDF9EE] px-3 py-1.5 text-[11px] font-bold text-[#267A2E]">
-                  🎓 Ưu đãi Sinh viên: Giảm 25% học phí mọi khóa học kỹ năng!
+                  🎓 Ưu đãi Học phí: Đang giảm{' '}
+                  {Math.round((1 - creator.passiveModifiers.courseCostMultiplier) * 100)}% cho mọi
+                  khóa học kỹ năng!
                 </div>
               )}
 
               {catalog.courses.map((course) => {
-                const discountedCost = Math.round(
-                  course.cost * creator.passiveModifiers.courseCostMultiplier,
-                );
+                const discountedCost = getEffectiveCourseCost(creator, course.cost);
                 const skillOk = creator.skills[course.targetSkill] >= course.minSkillRequired;
                 const canAfford =
                   actionPointsRemaining >= course.apCost &&
                   skillOk &&
-                  creator.finances.cash - discountedCost >= -creator.finances.debtLimit;
+                  creator.finances.cash >= discountedCost;
 
                 return (
                   <div key={course.id} className="sims-panel-soft p-3">

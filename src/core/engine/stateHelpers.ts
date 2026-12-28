@@ -45,6 +45,20 @@ export function adjustStressDelta(creator: CreatorState, rawDelta: number): numb
 
 const MAX_LOGS_KEPT = 80;
 
+function nextLogSequence(logs: ReadonlyArray<MonthlyLogEntry>): number {
+  let maxSeq = logs.length;
+  for (const entry of logs) {
+    const match = /(\d+)$/.exec(entry.id);
+    if (match) {
+      const parsed = Number.parseInt(match[1] ?? '0', 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return maxSeq + 1;
+}
+
 export function createLogEntry(
   state: RunState,
   kind: MonthlyLogKind,
@@ -52,7 +66,7 @@ export function createLogEntry(
   customId?: string,
 ): MonthlyLogEntry {
   return {
-    id: customId ?? `log-m${state.currentMonth}-${state.logs.length + 1}`,
+    id: customId ?? `log-m${state.currentMonth}-${nextLogSequence(state.logs)}`,
     month: state.currentMonth,
     kind,
     message,

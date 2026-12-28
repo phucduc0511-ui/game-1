@@ -1,3 +1,9 @@
+import {
+  BALANCE,
+  REST_OPTIONS,
+  SIDE_GIG,
+  getFamilyLoanAmount,
+} from '@core/index';
 import type {
   GameAction,
   GameCatalog,
@@ -22,6 +28,10 @@ export function LifeSocialPanel({
   const { creator, currentMonth, actionPointsRemaining } = runState;
   const canRetire = currentMonth >= catalog.config.minRetireMonth;
   const isMilestoneReached = currentMonth >= catalog.config.careerMilestoneMonths;
+  const canStudentQuitEarly = currentMonth >= BALANCE.life.studentEarlyQuitMonth;
+  const basicRest = REST_OPTIONS.find((r) => r.id === 'basic_rest') ?? REST_OPTIONS[0]!;
+  const wellnessRest = REST_OPTIONS.find((r) => r.id === 'wellness_day') ?? REST_OPTIONS[1]!;
+  const nextFamilyLoanAmount = getFamilyLoanAmount(creator.finances.familyLoansUsed);
 
   const employmentBadge =
     creator.employmentStatus === 'student'
@@ -73,11 +83,14 @@ export function LifeSocialPanel({
               <button
                 type="button"
                 id="btn-quit-day-job"
+                disabled={creator.employmentStatus === 'student' && !canStudentQuitEarly}
                 onClick={() => onDispatch({ type: 'QUIT_DAY_JOB' })}
                 className="sims-btn-blue mt-2.5 w-full rounded-xl py-2 text-xs font-extrabold"
               >
                 {creator.employmentStatus === 'student'
-                  ? 'Bảo lưu / Nghỉ sớm sang Creator Full-time (0 AP)'
+                  ? canStudentQuitEarly
+                    ? 'Bảo lưu / Nghỉ sớm sang Creator Full-time (0 AP)'
+                    : `🔒 Bảo lưu sang Full-time (Mở từ Tháng ${BALANCE.life.studentEarlyQuitMonth})`
                   : 'Nộp đơn Nghỉ việc sang Creator Full-time (0 AP)'}
               </button>
             )}
@@ -92,7 +105,7 @@ export function LifeSocialPanel({
               <button
                 type="button"
                 id="btn-rest-basic"
-                disabled={actionPointsRemaining < 1}
+                disabled={actionPointsRemaining < basicRest.apCost}
                 onClick={() =>
                   onDispatch({ type: 'REST', payload: { option: 'basic_rest' } })
                 }
@@ -100,14 +113,17 @@ export function LifeSocialPanel({
               >
                 <span className="text-xs font-extrabold text-[#1D72C8]">🛏️ Ngủ Bù Ở Trọ</span>
                 <span className="mt-0.5 text-[10px] font-semibold text-[#5A6E82]">
-                  1 AP · Miễn phí · Hồi Energy &amp; giảm Stress
+                  {basicRest.apCost} AP · Miễn phí · Hồi Energy &amp; giảm Stress
                 </span>
               </button>
 
               <button
                 type="button"
                 id="btn-rest-wellness"
-                disabled={actionPointsRemaining < 1}
+                disabled={
+                  actionPointsRemaining < wellnessRest.apCost ||
+                  creator.finances.cash < wellnessRest.cashCost
+                }
                 onClick={() =>
                   onDispatch({ type: 'REST', payload: { option: 'wellness_day' } })
                 }
@@ -115,7 +131,7 @@ export function LifeSocialPanel({
               >
                 <span className="text-xs font-extrabold text-[#46B94E]">🌿 Ngày Chữa Lành</span>
                 <span className="mt-0.5 text-[10px] font-semibold text-[#5A6E82]">
-                  1 AP · $85 · Hồi mạnh Sức khỏe &amp; Tinh thần
+                  {wellnessRest.apCost} AP · ${wellnessRest.cashCost} · Hồi mạnh Sức khỏe &amp; Tinh thần
                 </span>
               </button>
             </div>
@@ -123,12 +139,12 @@ export function LifeSocialPanel({
             <button
               type="button"
               id="btn-side-gig"
-              disabled={actionPointsRemaining < 1}
+              disabled={actionPointsRemaining < SIDE_GIG.apCost}
               onClick={() => onDispatch({ type: 'SIDE_GIG' })}
               className="sims-btn-warm flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-extrabold"
             >
-              <span>💼 Nhận Việc Làm Thêm Part-time (1 AP)</span>
-              <span>+$160+ Tiền mặt</span>
+              <span>💼 {SIDE_GIG.label} ({SIDE_GIG.apCost} AP)</span>
+              <span>+${SIDE_GIG.payout} Tiền mặt</span>
             </button>
           </section>
 
@@ -167,26 +183,29 @@ export function LifeSocialPanel({
                       <button
                         type="button"
                         id={`btn-socialize-${relId}`}
-                        disabled={actionPointsRemaining < (actionDef?.apCost ?? 1)}
+                        disabled={
+                          actionPointsRemaining < (actionDef?.apCost ?? 1) ||
+                          creator.finances.cash < (actionDef?.cashCost ?? 0)
+                        }
                         onClick={() =>
                           onDispatch({ type: 'SOCIALIZE', payload: { relationship: relId } })
                         }
                         className="sims-btn-blue flex-1 rounded-xl px-3 py-1.5 text-[11px] font-bold"
                       >
                         {actionDef?.label ?? 'Dành thời gian'} ({actionDef?.apCost ?? 1} AP · $
-                        {actionDef?.cashCost ?? 30})
+                        {actionDef?.cashCost ?? 0})
                       </button>
 
                       {relId === 'family' && (
                         <button
                           type="button"
                           id="btn-borrow-family"
-                          disabled={score < 70}
+                          disabled={score < BALANCE.life.familySupportThreshold}
                           onClick={() => onDispatch({ type: 'BORROW_FROM_FAMILY' })}
                           className="sims-btn-green rounded-xl px-2.5 py-1.5 text-[11px] font-bold"
-                          title="Yêu cầu Gia đình >= 70"
+                          title={`Yêu cầu Gia đình >= ${BALANCE.life.familySupportThreshold}`}
                         >
-                          Mượn Vốn (+$350)
+                          Mượn Vốn (+${nextFamilyLoanAmount})
                         </button>
                       )}
                     </div>

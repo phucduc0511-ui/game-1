@@ -107,6 +107,13 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
   });
 }
 
+export function getFamilyLoanAmount(familyLoansUsed: number): number {
+  return Math.max(
+    BALANCE.life.familyLoanMin,
+    BALANCE.life.familyLoanBase - familyLoansUsed * BALANCE.life.familyLoanStep,
+  );
+}
+
 export function performBorrowFromFamily(state: RunState): ActionResult {
   const { creator } = state;
   if (creator.relationships.family < BALANCE.life.familySupportThreshold) {
@@ -117,10 +124,7 @@ export function performBorrowFromFamily(state: RunState): ActionResult {
     );
   }
 
-  const loanAmount = Math.max(
-    BALANCE.life.familyLoanMin,
-    BALANCE.life.familyLoanBase - creator.finances.familyLoansUsed * BALANCE.life.familyLoanStep,
-  );
+  const loanAmount = getFamilyLoanAmount(creator.finances.familyLoansUsed);
 
   const updatedCreator: CreatorState = {
     ...creator,

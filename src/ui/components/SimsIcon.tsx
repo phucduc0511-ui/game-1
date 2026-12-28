@@ -15,19 +15,21 @@ import type {
 
 export type CreatorMoodState = 'normal' | 'inspired' | 'burnout';
 
-export const DOLLHOUSE_MAP_ASSET = '/assets/scenes/dollhouse-map.png';
+const ASSET_BASE = `${import.meta.env.BASE_URL}assets`;
+
+export const DOLLHOUSE_MAP_ASSET = `${ASSET_BASE}/scenes/dollhouse-map.png`;
 
 export const STUDIO_SCENE_BY_TIER: Record<EnvironmentTier, string> = {
-  0: '/assets/scenes/studio-tier-0-dorm.png',
-  1: '/assets/scenes/studio-tier-1-private.png',
-  2: '/assets/scenes/studio-tier-2-apartment.png',
-  3: '/assets/scenes/studio-tier-3-studio.png',
+  0: `${ASSET_BASE}/scenes/studio-tier-0-dorm.png`,
+  1: `${ASSET_BASE}/scenes/studio-tier-1-private.png`,
+  2: `${ASSET_BASE}/scenes/studio-tier-2-apartment.png`,
+  3: `${ASSET_BASE}/scenes/studio-tier-3-studio.png`,
 };
 
 export const AVATAR_BY_MOOD: Record<CreatorMoodState, string> = {
-  normal: '/assets/avatars/creator-normal.png',
-  inspired: '/assets/avatars/creator-inspired.png',
-  burnout: '/assets/avatars/creator-burnout.png',
+  normal: `${ASSET_BASE}/avatars/creator-normal.png`,
+  inspired: `${ASSET_BASE}/avatars/creator-inspired.png`,
+  burnout: `${ASSET_BASE}/avatars/creator-burnout.png`,
 };
 
 export const ALL_RASTER_ASSETS: ReadonlyArray<string> = [
@@ -42,10 +44,10 @@ export const ALL_RASTER_ASSETS: ReadonlyArray<string> = [
 ];
 
 export const BLOCK_TILE_SVG_BY_CATEGORY: Record<EditBlockCategory, string> = {
-  scene: '/assets/blocks/tile-scene.svg',
-  effect: '/assets/blocks/tile-effect.svg',
-  music: '/assets/blocks/tile-music.svg',
-  booking: '/assets/blocks/tile-booking.svg',
+  scene: `${ASSET_BASE}/blocks/tile-scene.svg`,
+  effect: `${ASSET_BASE}/blocks/tile-effect.svg`,
+  music: `${ASSET_BASE}/blocks/tile-music.svg`,
+  booking: `${ASSET_BASE}/blocks/tile-booking.svg`,
 };
 
 export const BLOCK_META_BY_CATEGORY: Record<

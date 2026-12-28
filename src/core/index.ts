@@ -4,8 +4,9 @@ import type {
   NicheId,
   RunState,
 } from '@game-types/index';
-import { DEFAULT_GAME_CONFIG } from './config';
+import { BALANCE, DEFAULT_GAME_CONFIG } from './config';
 import { GAME_CATALOG } from './data/catalog';
+import { REST_OPTIONS, SIDE_GIG } from './data/lifeSim';
 import { getNiche } from './data/niches';
 import { createNewRun } from './engine/createRun';
 import {
@@ -32,15 +33,20 @@ import {
   getUnlockedNiches,
   purchaseMetaUpgrade,
 } from './engine/legacySystem';
+import { getFamilyLoanAmount } from './engine/lifeSim';
 import {
   calculateSupplyCost,
   getProductionApCost,
   validateContentDraft,
 } from './engine/productionSession';
 import { dispatchAction } from './engine/turnResolver';
+import { getEffectiveCourseCost, getEffectiveEquipmentCost } from './engine/upgradeSystem';
 
 export {
+  BALANCE,
   DEFAULT_GAME_CONFIG,
+  REST_OPTIONS,
+  SIDE_GIG,
   autoPackBlocks,
   buildRunSummary,
   calculateSupplyCost,
@@ -52,6 +58,9 @@ export {
   createNewRun,
   dispatchAction,
   getEditGridSize,
+  getEffectiveCourseCost,
+  getEffectiveEquipmentCost,
+  getFamilyLoanAmount,
   getMasteredNiches,
   getMetaUpgradeCost,
   getOccupancyMatrix,

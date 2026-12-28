@@ -920,8 +920,20 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
     }
     case 'FINISH_PRODUCTION':
       return handleFinishProduction(state);
-    case 'TAKE_COURSE':
-      return performTakeCourse(state, action.payload.courseId);
+    case 'TAKE_COURSE': {
+      const res = performTakeCourse(state, action.payload.courseId);
+      if (res.ok) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100 sau khóa học.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0.';
+          return finalizeEndedRun(res.state, vitalFailure, 'TAKE_COURSE', reasonLabel);
+        }
+      }
+      return res;
+    }
     case 'BUY_EQUIPMENT':
       return performBuyEquipment(state, action.payload.slot, action.payload.targetTier);
     case 'UPGRADE_ENVIRONMENT':
@@ -934,8 +946,20 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       return performQuitDayJob(state);
     case 'REST':
       return performRest(state, action.payload.option);
-    case 'SIDE_GIG':
-      return performSideGig(state);
+    case 'SIDE_GIG': {
+      const res = performSideGig(state);
+      if (res.ok) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100 do làm thêm quá sức.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0.';
+          return finalizeEndedRun(res.state, vitalFailure, 'SIDE_GIG', reasonLabel);
+        }
+      }
+      return res;
+    }
     case 'RESPOND_BOOKING':
       return handleRespondBooking(state, action.payload.accept);
     case 'PICK_DEVELOPMENT_CARD':

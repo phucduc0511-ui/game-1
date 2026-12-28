@@ -19,6 +19,17 @@ import {
   okResult,
 } from './stateHelpers';
 
+export function getEffectiveCourseCost(creator: CreatorState, baseCost: number): number {
+  return Math.max(0, Math.round(baseCost * creator.passiveModifiers.courseCostMultiplier));
+}
+
+export function getEffectiveEquipmentCost(creator: CreatorState, baseCost: number): number {
+  const discountFactor = hasCard(creator, CARD_IDS.saleHunter)
+    ? CARD_TUNING.saleHunterEquipmentFactor
+    : 1;
+  return Math.max(0, Math.round(baseCost * discountFactor));
+}
+
 export function performTakeCourse(state: RunState, courseId: string): ActionResult {
   const course = COURSES.find((c) => c.id === courseId);
   if (!course) {
@@ -38,10 +49,7 @@ export function performTakeCourse(state: RunState, courseId: string): ActionResu
     return failResult(state, 'INSUFFICIENT_AP', `Cần ${course.apCost} AP để tham gia khóa học.`);
   }
 
-  const effectiveCost = Math.max(
-    0,
-    Math.round(course.cost * creator.passiveModifiers.courseCostMultiplier),
-  );
+  const effectiveCost = getEffectiveCourseCost(creator, course.cost);
   if (creator.finances.cash < effectiveCost) {
     return failResult(
       state,
@@ -116,10 +124,7 @@ export function performBuyEquipment(
     return failResult(state, 'INVALID_PAYLOAD', 'Không tìm thấy bậc thiết bị.');
   }
 
-  const discountFactor = hasCard(state.creator, CARD_IDS.saleHunter)
-    ? CARD_TUNING.saleHunterEquipmentFactor
-    : 1;
-  const effectiveCost = Math.max(0, Math.round(upgradeDef.cost * discountFactor));
+  const effectiveCost = getEffectiveEquipmentCost(state.creator, upgradeDef.cost);
 
   if (state.creator.finances.cash < effectiveCost) {
     return failResult(

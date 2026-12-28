@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { calculateSupplyCost, getProductionApCost } from '@core/index';
 import type {
   ContentDraftInput,
   GameAction,
@@ -49,22 +50,6 @@ export function ContentPrepModal({
     acceptedBookingOffers[0]?.id ?? '',
   );
 
-  const primaryDef = catalog.niches.find((n) => n.id === primaryNiche);
-  const supplyDef = catalog.supplyOptions.find((s) => s.tier === supplyTier);
-  const apCost = scope === 'ambitious' ? 2 : 1;
-  const estSupplyCost = Math.round(
-    (primaryDef?.baseSupplyCost ?? 60) *
-      (supplyDef?.costMultiplier ?? 1) *
-      (scope === 'ambitious' ? 1.5 : 1) *
-      creator.passiveModifiers.supplyCostMultiplier,
-  );
-
-  const primaryMastery = creator.nicheMastery[primaryNiche] ?? 0;
-  const secondaryMastery = secondaryNiche ? creator.nicheMastery[secondaryNiche] ?? 0 : 0;
-  const hasSynergy = Boolean(
-    secondaryNiche && primaryMastery >= 25 && secondaryMastery >= 25,
-  );
-
   const buildDraft = (): ContentDraftInput => ({
     platform,
     primaryNiche,
@@ -75,13 +60,27 @@ export function ContentPrepModal({
     ...(bookingOfferId ? { bookingOfferId } : {}),
   });
 
+  const currentDraft = buildDraft();
+  const apCost = getProductionApCost(scope);
+  const estSupplyCost = calculateSupplyCost(creator, currentDraft);
+  const canProduce =
+    actionPointsRemaining >= apCost && creator.finances.cash >= estSupplyCost;
+
+  const primaryMastery = creator.nicheMastery[primaryNiche] ?? 0;
+  const secondaryMastery = secondaryNiche ? creator.nicheMastery[secondaryNiche] ?? 0 : 0;
+  const hasSynergy = Boolean(
+    secondaryNiche && primaryMastery >= 25 && secondaryMastery >= 25,
+  );
+
   const handleStartManual = () => {
-    onDispatch({ type: 'START_PRODUCTION', payload: buildDraft() });
+    if (!canProduce) return;
+    onDispatch({ type: 'START_PRODUCTION', payload: currentDraft });
     onClose();
   };
 
   const handleAutoProduce = () => {
-    onDispatch({ type: 'PRODUCE_CONTENT_AUTO', payload: buildDraft() });
+    if (!canProduce) return;
+    onDispatch({ type: 'PRODUCE_CONTENT_AUTO', payload: currentDraft });
     onClose();
   };
 
@@ -350,7 +349,7 @@ export function ContentPrepModal({
           <button
             type="button"
             id="btn-produce-auto"
-            disabled={actionPointsRemaining < apCost}
+            disabled={!canProduce}
             onClick={handleAutoProduce}
             className="sims-btn-blue rounded-xl py-3 text-xs font-extrabold"
           >
@@ -359,7 +358,7 @@ export function ContentPrepModal({
           <button
             type="button"
             id="btn-start-filming"
-            disabled={actionPointsRemaining < apCost}
+            disabled={!canProduce}
             onClick={handleStartManual}
             className="sims-btn-green rounded-xl py-3 text-xs font-extrabold"
           >

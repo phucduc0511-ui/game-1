@@ -128,10 +128,10 @@ export function RunDashboardScreen({
       </main>
 
       {/* 4. Sims 4 Circular Icon Action Dock + End Month CTA */}
-      <footer className="z-20 border-t border-[#DCE4EE] bg-white px-3 pb-3 pt-2 shadow-[0_-4px_14px_rgba(24,50,78,0.06)]">
-        <div className="flex items-center justify-between gap-2">
+      <footer className="z-20 border-t border-[#DCE4EE] bg-white px-2.5 pb-3 pt-2 shadow-[0_-4px_14px_rgba(24,50,78,0.06)]">
+        <div className="flex items-center justify-between gap-1.5">
           {/* Circular Sims 4 Menu Buttons */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <DockCircleButton
               id="dock-btn-view"
               iconKind="dollhouse"
@@ -179,7 +179,7 @@ export function RunDashboardScreen({
             onClick={() => onDispatch({ type: 'END_MONTH' })}
             className={`${
               runState.actionPointsRemaining === 0 ? 'sims-btn-green' : 'sims-btn-blue'
-            } shrink-0 rounded-2xl px-3.5 py-3 text-xs font-extrabold uppercase tracking-wide`}
+            } shrink-0 rounded-2xl px-2.5 py-2.5 text-[11px] font-extrabold uppercase tracking-wide`}
           >
             Qua Tháng ▶
           </button>
@@ -295,10 +295,10 @@ function DockCircleButton({
       className="flex flex-col items-center gap-0.5 focus:outline-none"
     >
       <span
-        className={`sims-circle-dock-btn ${hero ? 'h-12 w-12' : 'h-10 w-10'}`}
+        className={`sims-circle-dock-btn ${hero ? 'h-12 w-12' : 'h-9 w-9'}`}
         style={{ backgroundColor: bg }}
       >
-        <DockSvgIcon kind={iconKind} className={hero ? 'h-6 w-6' : 'h-5 w-5'} />
+        <DockSvgIcon kind={iconKind} className={hero ? 'h-6 w-6' : 'h-[18px] w-[18px]'} />
       </span>
       <span className="whitespace-nowrap text-[9px] font-extrabold text-[#485C70]">{label}</span>
     </button>
