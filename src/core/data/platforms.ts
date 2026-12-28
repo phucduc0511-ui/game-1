@@ -1,12 +1,15 @@
 import type { PlatformDefinition, PlatformId } from '@game-types/index';
 
-/** TikTok & YouTube with their monetization gates (GDD §3.3). */
+/**
+ * TikTok & YouTube with Sprint 2A tuned monetization gates (~35% lower than Sprint 1
+ * so players naturally unlock monetization within Year 1 of the 5-year career cap).
+ */
 export const PLATFORMS: ReadonlyArray<PlatformDefinition> = [
   {
     id: 'tiktok',
     name: 'TikTok',
-    description: 'Video ngắn, dễ viral, bật Quỹ nhà sáng tạo khi đạt 10.000 Followers.',
-    monetizationThreshold: 10_000,
+    description: 'Video ngắn, dễ viral, bật Quỹ nhà sáng tạo khi đạt 6.500 Followers.',
+    monetizationThreshold: 6_500,
     baseRpm: 6,
     viralBaseChance: 0.12,
     evergreenFactor: 0.1,
@@ -17,8 +20,8 @@ export const PLATFORMS: ReadonlyArray<PlatformDefinition> = [
   {
     id: 'youtube',
     name: 'YouTube',
-    description: 'Video dài, RPM cao & doanh thu thụ động bền; bật kiếm tiền khi đạt 1.000 Subscribers.',
-    monetizationThreshold: 1_000,
+    description: 'Video dài, RPM cao & doanh thu thụ động bền; bật kiếm tiền khi đạt 650 Subscribers.',
+    monetizationThreshold: 650,
     baseRpm: 25,
     viralBaseChance: 0.05,
     evergreenFactor: 0.6,

@@ -5,15 +5,20 @@ import type {
   RunState,
 } from '@game-types/index';
 import { BALANCE, DEFAULT_GAME_CONFIG } from './config';
+import { POLYOMINO_TEMPLATES } from './data/blocks';
+import { FILMING_INCIDENTS } from './data/cardsAndEvents';
 import { GAME_CATALOG } from './data/catalog';
 import { REST_OPTIONS, SIDE_GIG } from './data/lifeSim';
+import { MEALS } from './data/meals';
 import { getNiche } from './data/niches';
 import { createNewRun } from './engine/createRun';
 import {
   autoPackBlocks,
   canPlaceBlock,
   createEditGridState,
+  evaluateAdjacencyBonuses,
   getEditGridSize,
+  getEditGridSizeForScope,
   getOccupancyMatrix,
   normalizeBlockShape,
   placeBlockOnGrid,
@@ -36,15 +41,27 @@ import {
 import { getFamilyLoanAmount } from './engine/lifeSim';
 import {
   calculateSupplyCost,
+  getDefaultContextForNiche,
   getProductionApCost,
+  getProductionStaminaCost,
   validateContentDraft,
 } from './engine/productionSession';
-import { dispatchAction } from './engine/turnResolver';
+import {
+  FILMING_CONTEXT_DEFINITIONS,
+  getMatchingFilmingIncidents,
+  scoreContextMiniGame,
+} from './engine/sourceLibrary';
+import { clamp, clampStat, clampVitals } from './engine/stateHelpers';
+import { dispatchAction, sleepNextDay } from './engine/turnResolver';
 import { getEffectiveCourseCost, getEffectiveEquipmentCost } from './engine/upgradeSystem';
 
 export {
   BALANCE,
   DEFAULT_GAME_CONFIG,
+  FILMING_CONTEXT_DEFINITIONS,
+  FILMING_INCIDENTS,
+  MEALS,
+  POLYOMINO_TEMPLATES,
   REST_OPTIONS,
   SIDE_GIG,
   autoPackBlocks,
@@ -57,14 +74,19 @@ export {
   createInitialMetaState,
   createNewRun,
   dispatchAction,
+  evaluateAdjacencyBonuses,
+  getDefaultContextForNiche,
   getEditGridSize,
+  getEditGridSizeForScope,
   getEffectiveCourseCost,
   getEffectiveEquipmentCost,
   getFamilyLoanAmount,
   getMasteredNiches,
+  getMatchingFilmingIncidents,
   getMetaUpgradeCost,
   getOccupancyMatrix,
   getProductionApCost,
+  getProductionStaminaCost,
   getUnlockedNiches,
   normalizeBlockShape,
   placeBlockOnGrid,
@@ -73,7 +95,9 @@ export {
   rotateBlockShape,
   rotateEditBlock,
   rotateTrayBlockInGrid,
+  scoreContextMiniGame,
   scoreEditGrid,
+  sleepNextDay,
   validateContentDraft,
 };
 export { createRng, normalizeSeed, withRng, type SeededRng } from './rng';
@@ -95,7 +119,8 @@ export function formatCareerDate(
   const year = Math.floor((safeMonth - 1) / 12) + 1;
   const monthOfYear = ((safeMonth - 1) % 12) + 1;
   if (typeof day === 'number' && Number.isFinite(day)) {
-    const dayOfMonth = Math.max(1, Math.min(28, Math.floor(day)));
+    const daysPerMonth = DEFAULT_GAME_CONFIG.daysPerMonth ?? 28;
+    const dayOfMonth = Math.max(1, Math.min(daysPerMonth, Math.floor(day)));
     return {
       year,
       monthOfYear,
@@ -110,38 +135,95 @@ export function formatCareerDate(
   };
 }
 
+function safeFinite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
 /**
  * Safely migrates a Sprint 1 saved `RunState` (schemaVersion undefined/1) to Sprint 2A defaults
- * without losing player progress, RNG state, or channel metrics.
+ * without losing player progress, RNG state, or channel metrics, and sanitizes NaN/negative-debt edge cases.
  */
 export function migrateRunState(raw: unknown): RunState | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<RunState>;
-  if (typeof candidate.currentMonth !== 'number' || !candidate.creator) {
+  if (typeof candidate.currentMonth !== 'number' || !Number.isFinite(candidate.currentMonth) || !candidate.creator) {
     return null;
   }
   const creator = candidate.creator;
-  const stamina =
-    typeof creator.vitals.stamina === 'number' ? creator.vitals.stamina : creator.vitals.energy;
-  const hunger = typeof creator.vitals.hunger === 'number' ? creator.vitals.hunger : 80;
+  if (!creator.vitals || !creator.finances || !creator.channel) {
+    return null;
+  }
+
+  const maxMonths = DEFAULT_GAME_CONFIG.maxCareerMonths;
+  const daysPerMonth = DEFAULT_GAME_CONFIG.daysPerMonth ?? 28;
+  const safeMonth = clamp(Math.floor(candidate.currentMonth), 1, maxMonths);
   const currentDay =
-    typeof candidate.currentDay === 'number' && candidate.currentDay >= 1
-      ? Math.min(28, Math.floor(candidate.currentDay))
+    typeof candidate.currentDay === 'number' && Number.isFinite(candidate.currentDay)
+      ? clamp(Math.floor(candidate.currentDay), 1, daysPerMonth)
       : 1;
+
+  const rawEnergy = safeFinite(creator.vitals.energy, 80);
+  const rawStamina = safeFinite(creator.vitals.stamina, rawEnergy);
+  const rawHunger = safeFinite(creator.vitals.hunger, BALANCE.dayCycle.initialHunger);
+  const sanitizedVitals = clampVitals({
+    energy: rawStamina,
+    stamina: rawStamina,
+    hunger: rawHunger,
+    health: safeFinite(creator.vitals.health, 100),
+    stress: safeFinite(creator.vitals.stress, 10),
+  });
+
+  const safeDebtLimit = Math.max(
+    0,
+    Math.round(safeFinite(creator.finances.debtLimit, DEFAULT_GAME_CONFIG.baseDebtLimit)),
+  );
+  const rawCash = Math.round(safeFinite(creator.finances.cash, 0));
+  const safeCash = candidate.isEnded ? rawCash : Math.max(-safeDebtLimit, rawCash);
+
+  const sanitizedFood: Record<string, number> = {};
+  if (creator.foodInventory && typeof creator.foodInventory === 'object') {
+    for (const [k, v] of Object.entries(creator.foodInventory)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 1) {
+        sanitizedFood[k] = Math.floor(v);
+      }
+    }
+  }
+
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12;
+  const sanitizedSources = Array.isArray(candidate.sourceLibrary)
+    ? candidate.sourceLibrary.slice(0, maxStorage)
+    : [];
 
   return {
     ...(candidate as RunState),
     schemaVersion: 2,
+    currentMonth: safeMonth,
     currentDay,
-    sourceLibrary: Array.isArray(candidate.sourceLibrary) ? candidate.sourceLibrary : [],
+    actionPointsRemaining: Math.max(0, Math.floor(safeFinite(candidate.actionPointsRemaining, 0))),
+    sourceLibrary: sanitizedSources,
     creator: {
       ...creator,
-      vitals: {
-        ...creator.vitals,
-        stamina,
-        hunger,
+      vitals: sanitizedVitals,
+      finances: {
+        ...creator.finances,
+        cash: safeCash,
+        monthlySalary: Math.max(0, Math.round(safeFinite(creator.finances.monthlySalary, 0))),
+        monthlyUpkeep: Math.max(0, Math.round(safeFinite(creator.finances.monthlyUpkeep, 300))),
+        debtLimit: safeDebtLimit,
+        totalRevenue: Math.max(0, Math.round(safeFinite(creator.finances.totalRevenue, 0))),
+        familyLoansUsed: Math.max(0, Math.floor(safeFinite(creator.finances.familyLoansUsed, 0))),
       },
-      foodInventory: creator.foodInventory ?? {},
+      relationships: {
+        family: clampStat(safeFinite(creator.relationships?.family, 65)),
+        friends: clampStat(safeFinite(creator.relationships?.friends, 60)),
+        partner_collab: clampStat(safeFinite(creator.relationships?.partner_collab, 40)),
+      },
+      lastSocialMonth: creator.lastSocialMonth ?? {
+        family: safeMonth,
+        friends: safeMonth,
+        partner_collab: safeMonth,
+      },
+      foodInventory: sanitizedFood,
     },
   };
 }

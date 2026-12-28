@@ -32,17 +32,17 @@ function makeBlock(
 }
 
 describe('editingGrid engine (GAMEPLAY-02)', () => {
-  it('scales grid size accurately across computer tiers and editing skill thresholds', () => {
-    expect(getEditGridSize(0, 0)).toBe(2);
-    expect(getEditGridSize(0, 19)).toBe(2);
-    expect(getEditGridSize(0, 20)).toBe(3);
-    expect(getEditGridSize(1, 0)).toBe(3);
-    expect(getEditGridSize(0, 44)).toBe(3);
-    expect(getEditGridSize(0, 45)).toBe(4);
-    expect(getEditGridSize(2, 0)).toBe(4);
-    expect(getEditGridSize(0, 74)).toBe(4);
-    expect(getEditGridSize(0, 75)).toBe(5);
-    expect(getEditGridSize(3, 0)).toBe(5);
+  it('scales grid size accurately across computer tiers and editing skill thresholds (4x4..7x7)', () => {
+    expect(getEditGridSize(0, 0)).toBe(4);
+    expect(getEditGridSize(0, 19)).toBe(4);
+    expect(getEditGridSize(0, 20)).toBe(5);
+    expect(getEditGridSize(1, 0)).toBe(5);
+    expect(getEditGridSize(0, 44)).toBe(5);
+    expect(getEditGridSize(0, 45)).toBe(6);
+    expect(getEditGridSize(2, 0)).toBe(6);
+    expect(getEditGridSize(0, 74)).toBe(6);
+    expect(getEditGridSize(0, 75)).toBe(7);
+    expect(getEditGridSize(3, 0)).toBe(7);
   });
 
   it('rotates asymmetric shapes 90° clockwise and returns to original after 4 rotations', () => {

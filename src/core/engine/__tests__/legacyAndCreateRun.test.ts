@@ -128,8 +128,8 @@ describe('Roguelite Legacy System, Niche Unlocks & Core Facade (GAMEPLAY-05)', (
     expect(run2.creator.skills.editing).toBe(10);
     expect(run2.creator.equipment.camera).toBe(1);
     expect(run2.creator.equipment.computer).toBe(1);
-    // Computer tier 1 immediately expands Block-Edit grid to 3x3!
-    expect(getEditGridSize(run2.creator.equipment.computer, run2.creator.skills.editing)).toBe(3);
+    // Computer tier 1 immediately expands Block-Edit grid to 5x5 in Sprint 2A!
+    expect(getEditGridSize(run2.creator.equipment.computer, run2.creator.skills.editing)).toBe(5);
     expect(getRecommendedNiches(run2)).toContain('cooking');
     expect(typeof gameEngine.dispatchAction).toBe('function');
   });

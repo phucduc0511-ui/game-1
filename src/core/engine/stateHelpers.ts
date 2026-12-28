@@ -8,6 +8,7 @@ import type {
   RunState,
   TurnReport,
 } from '@game-types/index';
+import { BALANCE } from '../config';
 
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -23,12 +24,71 @@ export function clampStat(value: number): number {
   return clamp(Math.round(value), 0, 100);
 }
 
+export function getStamina(creator: CreatorState): number {
+  const raw =
+    typeof creator.vitals.stamina === 'number' && Number.isFinite(creator.vitals.stamina)
+      ? creator.vitals.stamina
+      : creator.vitals.energy;
+  return clampStat(raw);
+}
+
+export function getHunger(creator: CreatorState): number {
+  const raw =
+    typeof creator.vitals.hunger === 'number' && Number.isFinite(creator.vitals.hunger)
+      ? creator.vitals.hunger
+      : BALANCE.dayCycle.initialHunger;
+  return clampStat(raw);
+}
+
+export function getCurrentDay(state: RunState): number {
+  if (typeof state.currentDay === 'number' && Number.isFinite(state.currentDay)) {
+    return clamp(Math.floor(state.currentDay), 1, BALANCE.dayCycle.daysPerMonth);
+  }
+  return 1;
+}
+
+/**
+ * Clamps all vitals to 0..100 and keeps `energy` and `stamina` synchronized
+ * so both Sprint 1 and Sprint 2A consumers see consistent values.
+ */
 export function clampVitals(vitals: CreatorVitals): CreatorVitals {
+  const resolvedStamina = clampStat(
+    typeof vitals.stamina === 'number' && Number.isFinite(vitals.stamina)
+      ? vitals.stamina
+      : vitals.energy,
+  );
+  const resolvedHunger = clampStat(
+    typeof vitals.hunger === 'number' && Number.isFinite(vitals.hunger)
+      ? vitals.hunger
+      : BALANCE.dayCycle.initialHunger,
+  );
   return {
-    energy: clampStat(vitals.energy),
+    energy: resolvedStamina,
+    stamina: resolvedStamina,
+    hunger: resolvedHunger,
     health: clampStat(vitals.health),
     stress: clampStat(vitals.stress),
   };
+}
+
+export function patchVitals(
+  creator: CreatorState,
+  deltas: {
+    readonly staminaDelta?: number;
+    readonly hungerDelta?: number;
+    readonly healthDelta?: number;
+    readonly stressDelta?: number;
+  },
+): CreatorVitals {
+  const nextStamina = getStamina(creator) + (deltas.staminaDelta ?? 0);
+  const nextHunger = getHunger(creator) + (deltas.hungerDelta ?? 0);
+  return clampVitals({
+    energy: nextStamina,
+    stamina: nextStamina,
+    hunger: nextHunger,
+    health: creator.vitals.health + (deltas.healthDelta ?? 0),
+    stress: creator.vitals.stress + (deltas.stressDelta ?? 0),
+  });
 }
 
 export function hasCard(creator: CreatorState, cardId: string): boolean {
@@ -68,6 +128,7 @@ export function createLogEntry(
   return {
     id: customId ?? `log-m${state.currentMonth}-${nextLogSequence(state.logs)}`,
     month: state.currentMonth,
+    day: getCurrentDay(state),
     kind,
     message,
   };

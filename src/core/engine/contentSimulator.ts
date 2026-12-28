@@ -168,7 +168,14 @@ export function simulateContentPerformance(
   const hadAudienceDilution = effectiveDilutionPenalty > 0.01;
   const dilutionMultiplier = 1 - effectiveDilutionPenalty;
 
-  // 3. Booking payout & backlash roll
+  // 3. Booking payout, backlash roll & Sprint 2A Adjacency interactions
+  const adjacencyLogs = editBreakdown.adjacencyLogs ?? [];
+  const adjacencyViralBonus = adjacencyLogs.reduce((sum, log) => sum + (log.viralBonus ?? 0), 0);
+  const hasDramaHookCombo = adjacencyLogs.some((log) => log.ruleId === 'drama_hook_viral');
+  const hasDramaBookingConflict = adjacencyLogs.some(
+    (log) => log.isPenalty && log.label.includes('Drama chạm Quảng cáo'),
+  );
+
   let bookingPayout = 0;
   let hadBookingBacklash = false;
   let bookingRepDelta = 0;
@@ -179,13 +186,19 @@ export function simulateContentPerformance(
     const brandMagnetMult = hasCard(creator, CARD_IDS.brandMagnet)
       ? CARD_TUNING.brandMagnetPayoutFactor
       : 1;
-    bookingPayout = Math.round(bookingOffer.payout * brandMagnetMult);
+    const dramaBookingMult = hasDramaBookingConflict
+      ? BALANCE.content.dramaBookingPayoutFactor
+      : 1;
+    bookingPayout = Math.round(bookingOffer.payout * brandMagnetMult * dramaBookingMult);
+    if (hasDramaBookingConflict) {
+      bookingRepDelta += BALANCE.content.dramaBookingReputationPenalty;
+    }
     if (bookingOffer.riskTier === 'risky' && rng.chance(bookingOffer.backlashChance)) {
       hadBookingBacklash = true;
-      bookingRepDelta = bookingOffer.reputationDeltaOnBacklash;
+      bookingRepDelta += bookingOffer.reputationDeltaOnBacklash;
       bookingBacklashStress = bookingOffer.stressDeltaOnBacklash;
     } else {
-      bookingRepDelta = bookingOffer.reputationDeltaOnSafe;
+      bookingRepDelta += bookingOffer.reputationDeltaOnSafe;
     }
     remainingAcceptedBookings = state.acceptedBookingOffers.filter(
       (offer) => offer.id !== bookingOffer.id,
@@ -201,6 +214,7 @@ export function simulateContentPerformance(
   const viralChance = clamp(
     platform.viralBaseChance +
       supplyOpt.viralChanceBonus +
+      adjacencyViralBonus +
       (ownsSelectedTalent && draft.talentId === 'comedy' ? 0.05 : 0) +
       (partnerCollabActive ? 0.04 : 0) +
       (hasCard(creator, CARD_IDS.viralSpark) ? CARD_TUNING.viralSparkChance : 0) +
@@ -303,7 +317,9 @@ export function simulateContentPerformance(
   );
 
   let rawProductionStress =
-    primaryNiche.baseStressCost * scopeVitalsMult + extraFilmingStressDelta;
+    primaryNiche.baseStressCost * scopeVitalsMult +
+    extraFilmingStressDelta +
+    (hasDramaHookCombo ? BALANCE.content.dramaHookStressRisk : 0);
   if (
     ownsSelectedTalent &&
     draft.talentId === 'cozy_chill' &&
@@ -377,10 +393,17 @@ export function simulateContentPerformance(
     (grade === 'SS' || grade === 'S' ? 2 : grade === 'D' ? -1 : 0) +
     (ownsSelectedTalent && draft.talentId === 'deep_dive' ? 1 : 0);
 
+  const hungerDrop = BALANCE.production.hungerCost[draft.scope];
+  const nextStamina =
+    (typeof creator.vitals.stamina === 'number' ? creator.vitals.stamina : creator.vitals.energy) +
+    energyDelta;
+
   const updatedCreator: CreatorState = {
     ...creator,
     vitals: clampVitals({
-      energy: creator.vitals.energy + energyDelta,
+      energy: nextStamina,
+      stamina: nextStamina,
+      hunger: (creator.vitals.hunger ?? BALANCE.dayCycle.initialHunger) - hungerDrop,
       health: creator.vitals.health + healthDelta,
       stress: creator.vitals.stress + stressDelta,
     }),

@@ -117,8 +117,8 @@ function runManualProduction(
   expect(editGrid.size).toBe(expectedGridSize);
 
   // Exercise manual rotate, place, remove, and then auto-pack
-  const firstTrayBlock = editGrid.tray[0];
-  if (firstTrayBlock) {
+  const firstTrayBlock = editGrid.tray.find((b) => !b.lockedRotation) ?? editGrid.tray[0];
+  if (firstTrayBlock && !firstTrayBlock.lockedRotation) {
     state = assertOk(state, {
       type: 'ROTATE_TRAY_BLOCK',
       payload: { blockId: firstTrayBlock.id },
@@ -165,7 +165,7 @@ function runManualProduction(
 }
 
 describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance', () => {
-  it('completes Character Init -> Filming + Block-Edit (2x2 to 5x5) -> Life/Event/Booking -> EndOfRun -> LegacyShop -> New Life', () => {
+  it('completes Character Init -> Filming + Block-Edit (4x4 to 7x7) -> Life/Event/Booking -> EndOfRun -> LegacyShop -> New Life', () => {
     // 1. Character initialization (Life #1)
     let meta = createInitialMetaState();
     let run = createNewRun(meta, {
@@ -178,14 +178,14 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
 
     expect(run.runNumber).toBe(1);
     expect(run.currentMonth).toBe(1);
-    expect(getEditGridSize(run.creator.equipment.computer, run.creator.skills.editing)).toBe(2);
+    expect(getEditGridSize(run.creator.equipment.computer, run.creator.skills.editing)).toBe(4);
 
-    // 2. Manual Filming + Block-Edit across all 4 board sizes: 2x2 -> 3x3 -> 4x4 -> 5x5
+    // 2. Manual Filming + Block-Edit across all 4 board sizes: 4x4 -> 5x5 -> 6x6 -> 7x7
     const observedGridSizes: EditGridSize[] = [];
 
-    // 2x2 at Computer Tier 0
-    run = runManualProduction(run, 2);
-    observedGridSizes.push(2);
+    // 4x4 at Computer Tier 0
+    run = runManualProduction(run, 4);
+    observedGridSizes.push(4);
 
     // Fund equipment upgrades cleanly via side gigs / salary over a few months,
     // while also exercising Life Sim (Rest, Socialize, Event, Booking).
@@ -194,9 +194,9 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
     let bookingClipCompleted = false;
 
     const targetTiers: ReadonlyArray<{ tier: EquipmentTier; expectedSize: EditGridSize }> = [
-      { tier: 1, expectedSize: 3 },
-      { tier: 2, expectedSize: 4 },
-      { tier: 3, expectedSize: 5 },
+      { tier: 1, expectedSize: 5 },
+      { tier: 2, expectedSize: 6 },
+      { tier: 3, expectedSize: 7 },
     ];
     let tierCursor = 0;
 
@@ -207,7 +207,7 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
       totalBookingsAccepted += interrupts.bookingsHandled;
       if (run.isEnded) break;
 
-      // Upgrade computer whenever affordable to progress 2x2 -> 3x3 -> 4x4 -> 5x5
+      // Upgrade computer whenever affordable to progress 4x4 -> 5x5 -> 6x6 -> 7x7
       const nextTierSpec = targetTiers[tierCursor];
       if (nextTierSpec) {
         const buyRes = dispatchAction(run, {
@@ -220,7 +220,7 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
             getEditGridSize(run.creator.equipment.computer, run.creator.skills.editing),
           ).toBe(nextTierSpec.expectedSize);
 
-          if (run.actionPointsRemaining >= 1 && run.creator.finances.cash >= 100) {
+          if ((run.creator.vitals.stamina ?? run.creator.vitals.energy) >= 25 && run.creator.finances.cash >= 100) {
             const attachedBooking = run.acceptedBookingOffers[0]?.id;
             run = runManualProduction(run, nextTierSpec.expectedSize, attachedBooking);
             observedGridSizes.push(nextTierSpec.expectedSize);
@@ -235,7 +235,7 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
       if (
         !bookingClipCompleted &&
         run.acceptedBookingOffers.length > 0 &&
-        run.actionPointsRemaining >= 1 &&
+        (run.creator.vitals.stamina ?? run.creator.vitals.energy) >= 25 &&
         run.creator.finances.cash >= 100
       ) {
         const size = getEditGridSize(run.creator.equipment.computer, run.creator.skills.editing);
@@ -248,7 +248,7 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
 
       // Spend remaining AP on Life Sim actions (Rest / Socialize / Side Gig)
       while (run.actionPointsRemaining > 0 && !run.isEnded) {
-        if (run.creator.vitals.stress >= 45 || run.creator.vitals.energy <= 40) {
+        if (run.creator.vitals.stress >= 45 || (run.creator.vitals.stamina ?? run.creator.vitals.energy) <= 40) {
           run = assertOk(run, { type: 'REST', payload: { option: 'basic_rest' } });
         } else if (run.creator.relationships.family < 75 && run.creator.finances.cash >= 20) {
           run = assertOk(run, { type: 'SOCIALIZE', payload: { relationship: 'family' } });
@@ -265,7 +265,7 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
       run = assertOk(run, { type: 'END_MONTH' });
     }
 
-    expect(observedGridSizes).toEqual([2, 3, 4, 5]);
+    expect(observedGridSizes).toEqual([4, 5, 6, 7]);
     expect(totalEvents).toBeGreaterThan(0);
     expect(totalBookingsAccepted).toBeGreaterThan(0);
     expect(run.isEnded).toBe(false);

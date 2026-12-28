@@ -142,7 +142,7 @@ describe('productionSession engine (GAMEPLAY-02)', () => {
     });
 
     expect(session.phase).toBe('editing');
-    expect(session.editGrid?.size).toBe(3);
+    expect(session.editGrid?.size).toBe(5);
     const tray = session.editGrid?.tray ?? [];
     expect(tray.filter((b) => b.category === 'scene')).toHaveLength(4);
     expect(tray.some((b) => b.category === 'booking' && b.bookingOfferId === 'bk-1')).toBe(true);

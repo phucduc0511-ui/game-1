@@ -8,10 +8,12 @@ import {
   getUnlockedNiches,
 } from '@core/index';
 
-describe('Sprint 1 Architecture Scaffold', () => {
-  it('defines a 5-8 year career horizon (60-96 months)', () => {
-    expect(DEFAULT_GAME_CONFIG.careerMilestoneMonths).toBe(60);
-    expect(DEFAULT_GAME_CONFIG.maxCareerMonths).toBe(96);
+describe('Sprint 2A Architecture Scaffold', () => {
+  it('defines a 5-year career horizon (60 months x 28 days)', () => {
+    expect(DEFAULT_GAME_CONFIG.careerMilestoneMonths).toBe(36);
+    expect(DEFAULT_GAME_CONFIG.maxCareerMonths).toBe(60);
+    expect(DEFAULT_GAME_CONFIG.maxYears).toBe(5);
+    expect(DEFAULT_GAME_CONFIG.daysPerMonth).toBe(28);
     expect(DEFAULT_GAME_CONFIG.minRetireMonth).toBe(12);
   });
 
@@ -31,13 +33,13 @@ describe('Sprint 1 Architecture Scaffold', () => {
     expect(getUnlockedNiches(upgradedMeta)).toContain('podcast');
   });
 
-  it('scales the Block-Edit grid from 2x2 up to 5x5 based on computer tier and editing skill', () => {
-    expect(getEditGridSize(0, 5)).toBe(2);
-    expect(getEditGridSize(1, 5)).toBe(3);
-    expect(getEditGridSize(0, 20)).toBe(3);
-    expect(getEditGridSize(2, 10)).toBe(4);
-    expect(getEditGridSize(3, 10)).toBe(5);
-    expect(getEditGridSize(0, 75)).toBe(5);
+  it('scales the Block-Edit grid from 4x4 up to 7x7 based on computer tier and editing skill', () => {
+    expect(getEditGridSize(0, 5)).toBe(4);
+    expect(getEditGridSize(1, 5)).toBe(5);
+    expect(getEditGridSize(0, 20)).toBe(5);
+    expect(getEditGridSize(2, 10)).toBe(6);
+    expect(getEditGridSize(3, 10)).toBe(7);
+    expect(getEditGridSize(0, 75)).toBe(7);
   });
 
   it('initializes a Life Sim run with background, relationships, talent, and monetized=false', () => {

@@ -1,0 +1,671 @@
+import type {
+  ActionResult,
+  ActiveProductionSession,
+  BookingOffer,
+  ContentDraftInput,
+  CreatorState,
+  EditBlock,
+  EditFromSourcesInput,
+  FilmSourceInput,
+  FilmingContext,
+  FilmingIncident,
+  NicheId,
+  PolyominoShapeId,
+  RunState,
+  SourceRole,
+  VideoSource,
+} from '@game-types/index';
+import { BALANCE, DEFAULT_GAME_CONFIG } from '../config';
+import {
+  FIXED_EDIT_BLOCKS,
+  GOLDEN_HAND_BLOCK,
+  MAX_POST_BLOCKS_PER_CLIP,
+  getPolyominoTemplate,
+} from '../data/blocks';
+import { CARD_IDS, CARD_TUNING, FILMING_INCIDENTS } from '../data/cardsAndEvents';
+import { ALL_TALENT_IDS, getNiche } from '../data/niches';
+import { PLATFORMS } from '../data/platforms';
+import { getSupplyOption } from '../data/upgrades';
+import { createRng, type SeededRng } from '../rng';
+import { advanceCalendarDays } from './dayCycle';
+import {
+  createEditGridState,
+  getEditGridSizeForScope,
+  normalizeBlockShape,
+} from './editingGrid';
+import { totalEquipmentQualityBonus } from './productionSession';
+import {
+  adjustStressDelta,
+  appendLog,
+  clamp,
+  clamp01,
+  failResult,
+  getCurrentDay,
+  getStamina,
+  hasCard,
+  okResult,
+  patchVitals,
+} from './stateHelpers';
+
+export type ContextMiniGameId =
+  | 'outdoor_focus'
+  | 'pc_reflex'
+  | 'kitchen_heat'
+  | 'studio_pacing'
+  | 'sofa_noise';
+
+export interface FilmingContextDefinition {
+  readonly context: FilmingContext;
+  readonly label: string;
+  readonly isOutdoor: boolean;
+  readonly miniGameId: ContextMiniGameId;
+  readonly miniGameName: string;
+  readonly staminaCost: number;
+  readonly hungerCost: number;
+  readonly travelCost: number;
+  readonly baseDaysCost: number;
+  readonly baseQualityBonus: number;
+  readonly favoredNiches: ReadonlyArray<NicheId>;
+  readonly favoredNicheBonus: number;
+}
+
+export const FILMING_CONTEXT_DEFINITIONS: Readonly<Record<FilmingContext, FilmingContextDefinition>> = {
+  pc_desk: {
+    context: 'pc_desk',
+    label: 'Bàn PC / Góc Gaming',
+    isOutdoor: false,
+    miniGameId: 'pc_reflex',
+    miniGameName: 'Phản xạ Highlight PC',
+    staminaCost: 20,
+    hungerCost: 12,
+    travelCost: 0,
+    baseDaysCost: 0,
+    baseQualityBonus: 3,
+    favoredNiches: ['gaming', 'education'],
+    favoredNicheBonus: 6,
+  },
+  studio_tripod: {
+    context: 'studio_tripod',
+    label: 'Góc Studio / Chân máy',
+    isOutdoor: false,
+    miniGameId: 'studio_pacing',
+    miniGameName: 'Giữ nhịp thoại Studio',
+    staminaCost: 22,
+    hungerCost: 13,
+    travelCost: 0,
+    baseDaysCost: 0,
+    baseQualityBonus: 6,
+    favoredNiches: ['review', 'lifestyle', 'education'],
+    favoredNicheBonus: 6,
+  },
+  kitchen: {
+    context: 'kitchen',
+    label: 'Góc Bếp / Bàn ăn',
+    isOutdoor: false,
+    miniGameId: 'kitchen_heat',
+    miniGameName: 'Canh lửa & Góc quay Bếp',
+    staminaCost: 25,
+    hungerCost: 10,
+    travelCost: 20,
+    baseDaysCost: 0,
+    baseQualityBonus: 5,
+    favoredNiches: ['cooking', 'mukbang'],
+    favoredNicheBonus: 8,
+  },
+  sofa: {
+    context: 'sofa',
+    label: 'Sofa / Góc Tâm sự',
+    isOutdoor: false,
+    miniGameId: 'sofa_noise',
+    miniGameName: 'Gạt tạp âm Sofa',
+    staminaCost: 16,
+    hungerCost: 10,
+    travelCost: 0,
+    baseDaysCost: 0,
+    baseQualityBonus: 4,
+    favoredNiches: ['podcast', 'lifestyle'],
+    favoredNicheBonus: 7,
+  },
+  outdoor_trip: {
+    context: 'outdoor_trip',
+    label: 'Đi Quay Ngoại Cảnh',
+    isOutdoor: true,
+    miniGameId: 'outdoor_focus',
+    miniGameName: 'Căn nét & Bắt khoảnh khắc Ngoại cảnh',
+    staminaCost: 36,
+    hungerCost: 22,
+    travelCost: 120,
+    baseDaysCost: 1,
+    baseQualityBonus: 14,
+    favoredNiches: ['travel', 'mukbang', 'cooking', 'lifestyle'],
+    favoredNicheBonus: 10,
+  },
+};
+
+export const ALL_FILMING_CONTEXTS: ReadonlyArray<FilmingContext> = [
+  'pc_desk',
+  'studio_tripod',
+  'kitchen',
+  'sofa',
+  'outdoor_trip',
+];
+
+export const ALL_SOURCE_ROLES: ReadonlyArray<SourceRole> = [
+  'hook',
+  'aroll',
+  'broll',
+  'audio',
+  'outdoor',
+  'drama',
+  'booking',
+];
+
+/**
+ * Strictly filters `FILMING_INCIDENTS` by `context` AND `niche`.
+ * Guarantees an incident from another context (e.g. PC lag during outdoor travel) can NEVER appear.
+ */
+export function getMatchingFilmingIncidents(
+  context: FilmingContext,
+  niche: NicheId,
+): ReadonlyArray<FilmingIncident> {
+  return FILMING_INCIDENTS.filter((incident) => {
+    if (!incident.allowedContexts.includes(context)) return false;
+    if (incident.allowedNiches && incident.allowedNiches.length > 0) {
+      return incident.allowedNiches.includes(niche);
+    }
+    return true;
+  });
+}
+
+/**
+ * Scores the 5 context-specific filming mini-games from normalized player performance (`0..1`)
+ * combined with relevant gear & creator skills.
+ */
+export function scoreContextMiniGame(
+  context: FilmingContext,
+  performance01: number,
+  creator: CreatorState,
+): {
+  readonly miniGameId: ContextMiniGameId;
+  readonly score: number;
+  readonly isCritical: boolean;
+} {
+  const def = FILMING_CONTEXT_DEFINITIONS[context];
+  const perf = clamp01(performance01);
+
+  let gearAndSkillBonus = 0;
+  switch (context) {
+    case 'outdoor_trip':
+      gearAndSkillBonus = creator.equipment.camera * 5 + creator.skills.charisma * 0.12;
+      break;
+    case 'pc_desk':
+      gearAndSkillBonus = creator.equipment.computer * 5 + creator.skills.editing * 0.12;
+      break;
+    case 'kitchen':
+      gearAndSkillBonus = creator.equipment.lighting * 5 + creator.skills.editing * 0.12;
+      break;
+    case 'studio_tripod':
+      gearAndSkillBonus =
+        (creator.equipment.camera + creator.equipment.lighting) * 2.5 +
+        creator.skills.charisma * 0.14;
+      break;
+    case 'sofa':
+      gearAndSkillBonus = creator.equipment.audio * 5 + creator.skills.charisma * 0.14;
+      break;
+  }
+
+  const raw = 25 + perf * 60 + gearAndSkillBonus;
+  const score = clamp(Math.round(raw), 15, 100);
+  return {
+    miniGameId: def.miniGameId,
+    score,
+    isCritical: perf >= 0.85,
+  };
+}
+
+/** Picks a polyomino shape and rotation lock flag based on source role, capture quality, and drama status. */
+export function pickSourceShape(
+  role: SourceRole,
+  quality: number,
+  isDrama: boolean,
+  rng: SeededRng,
+): { readonly shapeId: PolyominoShapeId; readonly lockedRotation: boolean } {
+  if (isDrama || role === 'drama') {
+    const shapeId = rng.pick<PolyominoShapeId>(['c_6', 'z_5', 'f_5', 'w_5', 'plus_5']);
+    return { shapeId, lockedRotation: true };
+  }
+  if (quality < 45) {
+    const shapeId = rng.pick<PolyominoShapeId>(['w_5', 'z_5', 'f_5', 'u_5']);
+    return { shapeId, lockedRotation: true };
+  }
+  if (role === 'broll' || role === 'audio') {
+    const shapeId = rng.pick<PolyominoShapeId>(['dot_1x1', 'bar_1x2', 'l_3', 'bar_1x3']);
+    return { shapeId, lockedRotation: false };
+  }
+  if (role === 'outdoor') {
+    const shapeId = rng.pick<PolyominoShapeId>(['u_5', 't_long_5', 'l_4', 'square_2x2']);
+    return { shapeId, lockedRotation: false };
+  }
+  const shapeId = rng.pick<PolyominoShapeId>(['bar_1x3', 't_4', 'l_4', 'z_4', 'u_5', 't_long_5']);
+  return { shapeId, lockedRotation: false };
+}
+
+/** Builds a Drama `VideoSource` when the player chooses `filmAsDrama` during an incident. */
+export function createDramaSourceFromIncident(params: {
+  readonly state: RunState;
+  readonly context: FilmingContext;
+  readonly niche: NicheId;
+  readonly quality: number;
+  readonly incidentTitle: string;
+  readonly rng: SeededRng;
+}): VideoSource {
+  const { state, context, niche, quality, incidentTitle, rng } = params;
+  const shapeInfo = pickSourceShape('drama', quality, true, rng);
+  return {
+    id: `src-drama-m${state.currentMonth}d${getCurrentDay(state)}-${rng.int(100, 999)}`,
+    label: `Hậu trường Drama: ${incidentTitle}`,
+    context,
+    niche,
+    role: 'drama',
+    quality: clamp(Math.round(quality), 40, 100),
+    isDrama: true,
+    createdMonth: state.currentMonth,
+    createdDay: getCurrentDay(state),
+    shapeId: shapeInfo.shapeId,
+    lockedRotation: shapeInfo.lockedRotation,
+  };
+}
+
+/**
+ * Executes `FILM_SOURCE`: shoots raw footage in 1 of the 5 contexts and stores it in `sourceLibrary` (max 12 slots).
+ * Outdoor trips cost extra travel money + stamina + 1–2 calendar days.
+ */
+export function performFilmSource(
+  state: RunState,
+  input: FilmSourceInput,
+  settleMonthEnd: (monthEndState: RunState) => ActionResult,
+): ActionResult {
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12;
+  const currentLibrary = state.sourceLibrary ?? [];
+  if (currentLibrary.length >= maxStorage) {
+    return failResult(
+      state,
+      'SOURCE_STORAGE_FULL',
+      `Ổ cứng Source đã đầy (${currentLibrary.length}/${maxStorage} ô). Hãy dựng video hoặc xóa bớt source cũ.`,
+    );
+  }
+  if (!ALL_FILMING_CONTEXTS.includes(input.context)) {
+    return failResult(state, 'INVALID_PAYLOAD', 'Bối cảnh quay không hợp lệ.');
+  }
+  if (!ALL_SOURCE_ROLES.includes(input.role) || input.role === 'booking') {
+    return failResult(state, 'INVALID_PAYLOAD', 'Vai trò source không hợp lệ.');
+  }
+  if (!state.unlockedNiches.includes(input.niche)) {
+    return failResult(state, 'NICHE_LOCKED', `Ngành "${input.niche}" chưa được mở khóa.`);
+  }
+
+  const ctxDef = FILMING_CONTEXT_DEFINITIONS[input.context];
+  const nicheDef = getNiche(input.niche);
+  const supplyOpt = getSupplyOption(input.supplyTier);
+  const currentStamina = getStamina(state.creator);
+
+  if (currentStamina < ctxDef.staminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để quay tại ${ctxDef.label} (cần ${ctxDef.staminaCost}, hiện có ${currentStamina}). Hãy ăn uống hoặc đi ngủ.`,
+    );
+  }
+
+  const supplyCost = Math.max(
+    0,
+    Math.round(
+      nicheDef.baseSupplyCost *
+        0.65 *
+        supplyOpt.costMultiplier *
+        state.creator.passiveModifiers.supplyCostMultiplier,
+    ),
+  );
+  const totalCashCost = supplyCost + ctxDef.travelCost;
+  if (state.creator.finances.cash < totalCashCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_FUNDS',
+      `Không đủ tiền chi phí quay & di chuyển (cần ${totalCashCost}, hiện có ${state.creator.finances.cash}).`,
+    );
+  }
+
+  const rng = createRng(state.rngState);
+  const miniGameRoll = rng.range(0.35, 0.95);
+  const miniResult = scoreContextMiniGame(input.context, miniGameRoll, state.creator);
+
+  const favoredBonus = ctxDef.favoredNiches.includes(input.niche) ? ctxDef.favoredNicheBonus : 0;
+  const gearBonus = Math.round(totalEquipmentQualityBonus(state.creator) * 0.25);
+  const quality = clamp(
+    Math.round(
+      miniResult.score * 0.65 +
+        ctxDef.baseQualityBonus +
+        favoredBonus +
+        supplyOpt.qualityBonus * 0.5 +
+        gearBonus,
+    ),
+    20,
+    100,
+  );
+
+  const resolvedRole: SourceRole =
+    input.context === 'outdoor_trip' && input.role === 'aroll' ? 'outdoor' : input.role;
+  const isDrama = resolvedRole === 'drama';
+  const shapeInfo = pickSourceShape(resolvedRole, quality, isDrama, rng);
+
+  const createdSource: VideoSource = {
+    id: `src-m${state.currentMonth}d${getCurrentDay(state)}-${currentLibrary.length + 1}-${rng.int(100, 999)}`,
+    label: `${ctxDef.label} · ${nicheDef.name} (${resolvedRole.toUpperCase()})`,
+    context: input.context,
+    niche: input.niche,
+    role: resolvedRole,
+    quality,
+    isDrama,
+    createdMonth: state.currentMonth,
+    createdDay: getCurrentDay(state),
+    shapeId: shapeInfo.shapeId,
+    lockedRotation: shapeInfo.lockedRotation,
+  };
+
+  const stressGain = adjustStressDelta(
+    state.creator,
+    Math.max(0, Math.round(nicheDef.baseStressCost * 0.6)) + (isDrama ? 4 : 0),
+  );
+  const healthLoss = Math.max(0, Math.round(nicheDef.baseHealthCost * 0.5));
+
+  let workingState: RunState = {
+    ...state,
+    rngState: rng.getState(),
+    sourceLibrary: [...currentLibrary, createdSource],
+    creator: {
+      ...state.creator,
+      vitals: patchVitals(state.creator, {
+        staminaDelta: -ctxDef.staminaCost,
+        hungerDelta: -ctxDef.hungerCost,
+        healthDelta: -healthLoss,
+        stressDelta: stressGain,
+      }),
+      finances: {
+        ...state.creator.finances,
+        cash: state.creator.finances.cash - totalCashCost,
+      },
+    },
+  };
+
+  // Outdoor trips spend 1 day (or 2 days for travel / premium shoots)
+  const daysSpent =
+    input.context === 'outdoor_trip'
+      ? input.niche === 'travel' || input.supplyTier === 'premium'
+        ? 2
+        : 1
+      : ctxDef.baseDaysCost;
+
+  if (daysSpent > 0) {
+    const advanced = advanceCalendarDays(workingState, daysSpent, settleMonthEnd, {
+      recoverSleepEachDay: false,
+    });
+    workingState = advanced.state;
+  }
+
+  const summaryText = `Quay Source "${createdSource.label}" (Chất lượng ${quality}/100, -${ctxDef.staminaCost} Thể lực${daysSpent > 0 ? `, tốn ${daysSpent} ngày` : ''}) → lưu ổ cứng (${workingState.sourceLibrary?.length ?? 0}/${maxStorage}).`;
+  workingState = appendLog(workingState, 'content', summaryText);
+
+  return okResult(workingState, {
+    actionType: 'FILM_SOURCE',
+    month: workingState.currentMonth,
+    day: getCurrentDay(workingState),
+    summaryText,
+    createdSource,
+    ...(workingState.isEnded && workingState.summary
+      ? { runEndedSummary: workingState.summary }
+      : {}),
+  });
+}
+
+/** Deletes a raw `VideoSource` from `state.sourceLibrary` to free hard-drive capacity. */
+export function performDeleteSource(state: RunState, sourceId: string): ActionResult {
+  const library = state.sourceLibrary ?? [];
+  const target = library.find((s) => s.id === sourceId);
+  if (!target) {
+    return failResult(state, 'SOURCE_NOT_FOUND', `Không tìm thấy Source "${sourceId}" trong ổ cứng.`);
+  }
+  const nextLibrary = library.filter((s) => s.id !== sourceId);
+  const summaryText = `Đã xóa Source "${target.label ?? target.id}" khỏi ổ cứng (${nextLibrary.length}/${DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12}).`;
+  const nextState = appendLog({ ...state, sourceLibrary: nextLibrary }, 'system', summaryText);
+
+  return okResult(nextState, {
+    actionType: 'DELETE_SOURCE',
+    month: state.currentMonth,
+    day: getCurrentDay(state),
+    summaryText,
+  });
+}
+
+function buildBookingRectangle(width: number, height: number) {
+  const coords = [];
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      coords.push({ row, col });
+    }
+  }
+  return coords;
+}
+
+/**
+ * Starts a Block-Edit session directly from 2–4 raw `VideoSource`s in `state.sourceLibrary`.
+ * Sources are consumed upon `FINISH_PRODUCTION`.
+ */
+export function performStartEditFromSources(
+  state: RunState,
+  input: EditFromSourcesInput,
+): ActionResult {
+  if (!PLATFORMS.some((p) => p.id === input.platform)) {
+    return failResult(state, 'INVALID_PAYLOAD', 'Nền tảng không hợp lệ.');
+  }
+  if (!ALL_TALENT_IDS.includes(input.talentId)) {
+    return failResult(state, 'INVALID_PAYLOAD', 'Sở trường không hợp lệ.');
+  }
+  if (!state.unlockedNiches.includes(input.primaryNiche)) {
+    return failResult(state, 'NICHE_LOCKED', `Ngành "${input.primaryNiche}" chưa được mở khóa.`);
+  }
+  if (input.secondaryNiche !== undefined) {
+    if (input.secondaryNiche === input.primaryNiche) {
+      return failResult(state, 'INVALID_PAYLOAD', 'Ngành phụ không được trùng với ngành chính.');
+    }
+    if (!state.unlockedNiches.includes(input.secondaryNiche)) {
+      return failResult(
+        state,
+        'NICHE_LOCKED',
+        `Ngành phụ "${input.secondaryNiche}" chưa được mở khóa.`,
+      );
+    }
+  }
+
+  const uniqueIds = Array.from(new Set(input.sourceIds));
+  if (uniqueIds.length < 2 || uniqueIds.length > 4) {
+    return failResult(
+      state,
+      'INVALID_PAYLOAD',
+      'Cần chọn từ 2 đến 4 Source trong ổ cứng để dựng thành 1 video.',
+    );
+  }
+
+  const library = state.sourceLibrary ?? [];
+  const selectedSources: VideoSource[] = [];
+  for (const id of uniqueIds) {
+    const found = library.find((s) => s.id === id);
+    if (!found) {
+      return failResult(state, 'SOURCE_NOT_FOUND', `Không tìm thấy Source "${id}" trong ổ cứng.`);
+    }
+    selectedSources.push(found);
+  }
+
+  const staminaCost = BALANCE.production.editStaminaCost[input.scope];
+  const hungerCost = BALANCE.production.editHungerCost[input.scope];
+  const currentStamina = getStamina(state.creator);
+  if (currentStamina < staminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để dựng clip (cần ${staminaCost}, hiện có ${currentStamina}).`,
+    );
+  }
+
+  let bookingOffer: BookingOffer | undefined;
+  if (input.bookingOfferId) {
+    bookingOffer = state.acceptedBookingOffers.find(
+      (b) => b.id === input.bookingOfferId && b.expiresAtMonth >= state.currentMonth,
+    );
+    if (!bookingOffer) {
+      return failResult(
+        state,
+        'INVALID_PAYLOAD',
+        'Hợp đồng Booking không tồn tại hoặc đã hết hạn.',
+      );
+    }
+  }
+
+  const rng = createRng(state.rngState);
+  const gridSize = getEditGridSizeForScope(
+    state.creator.equipment.computer,
+    state.creator.skills.editing,
+    input.scope,
+  );
+  const sessionId = `edit-m${state.currentMonth}d${getCurrentDay(state)}-${state.recentContent.length + 1}-${rng.int(100, 999)}`;
+
+  const tray: EditBlock[] = [];
+  for (const src of selectedSources) {
+    const tpl = getPolyominoTemplate(src.shapeId);
+    const perCell = 11 + (src.quality / 100) * 10 + (src.isDrama ? 3 : 0);
+    tray.push({
+      id: `${sessionId}-src-${src.id}`,
+      label: src.label ?? `${src.role.toUpperCase()} (${src.quality}đ)`,
+      category: src.role === 'audio' ? 'music' : 'scene',
+      shape: normalizeBlockShape(tpl.shape),
+      baseScore: Math.max(8, Math.round(tpl.cellCount * perCell)),
+      rotation: 0,
+      hint: src.lockedRotation
+        ? '🔒 Khóa xoay — hãy tính kỹ vị trí đặt!'
+        : `Vai trò: ${src.role.toUpperCase()}`,
+      sourceId: src.id,
+      role: src.role,
+      shapeId: src.shapeId,
+      lockedRotation: src.lockedRotation ?? tpl.defaultLockedRotation ?? false,
+    });
+  }
+
+  const hasGoldenHand = hasCard(state.creator, CARD_IDS.goldenHand);
+  const postMultiplier = hasGoldenHand ? 1 + CARD_TUNING.goldenHandPostBonus : 1;
+  const unlockedPost = FIXED_EDIT_BLOCKS.filter(
+    (b) => b.minEditingSkill <= state.creator.skills.editing,
+  );
+  const pickedPost = rng.shuffle(unlockedPost).slice(0, MAX_POST_BLOCKS_PER_CLIP);
+  for (const tpl of pickedPost) {
+    tray.push({
+      id: `${sessionId}-${tpl.id}`,
+      label: tpl.label,
+      category: tpl.category,
+      shape: tpl.shape,
+      baseScore: Math.round(tpl.baseScore * postMultiplier),
+      rotation: 0,
+      hint: tpl.hint,
+      role: tpl.role ?? (tpl.category === 'music' ? 'audio' : 'broll'),
+      ...(tpl.shapeId ? { shapeId: tpl.shapeId } : {}),
+      lockedRotation: tpl.lockedRotation ?? false,
+    });
+  }
+
+  if (hasGoldenHand) {
+    tray.push({
+      id: `${sessionId}-${GOLDEN_HAND_BLOCK.id}`,
+      label: GOLDEN_HAND_BLOCK.label,
+      category: GOLDEN_HAND_BLOCK.category,
+      shape: GOLDEN_HAND_BLOCK.shape,
+      baseScore: Math.round(GOLDEN_HAND_BLOCK.baseScore * postMultiplier),
+      rotation: 0,
+      hint: GOLDEN_HAND_BLOCK.hint,
+      role: 'broll',
+      shapeId: 'dot_1x1',
+    });
+  }
+
+  if (bookingOffer) {
+    const width = Math.min(gridSize, Math.max(1, bookingOffer.blockWidth));
+    const height = Math.min(gridSize, Math.max(1, bookingOffer.blockHeight));
+    tray.push({
+      id: `${sessionId}-booking-${bookingOffer.id}`,
+      label: `QC: ${bookingOffer.sponsorName}`,
+      category: 'booking',
+      shape: buildBookingRectangle(width, height),
+      baseScore: 0,
+      rotation: 0,
+      hint: 'Đặt cạnh A-Roll an toàn; tránh sát Hook hoặc Drama!',
+      bookingOfferId: bookingOffer.id,
+      role: 'booking',
+      lockedRotation: bookingOffer.riskTier === 'risky',
+    });
+  }
+
+  const avgQuality = Math.round(
+    selectedSources.reduce((sum, s) => sum + s.quality, 0) / selectedSources.length,
+  );
+
+  const draft: ContentDraftInput = {
+    platform: input.platform,
+    primaryNiche: input.primaryNiche,
+    ...(input.secondaryNiche ? { secondaryNiche: input.secondaryNiche } : {}),
+    talentId: input.talentId,
+    supplyTier: 'standard',
+    scope: input.scope,
+    ...(input.bookingOfferId ? { bookingOfferId: input.bookingOfferId } : {}),
+  };
+
+  const session: ActiveProductionSession = {
+    sessionId,
+    draft,
+    phase: 'editing',
+    filmingChallenge: {
+      kind: 'timing_bar',
+      title: 'Dựng từ Ổ cứng Source',
+      prompt: 'Đã nạp các Source đã quay vào Bảng Dựng.',
+      sweetSpotStart: 0.3,
+      sweetSpotEnd: 0.7,
+      goldSpotStart: 0.45,
+      goldSpotEnd: 0.55,
+    },
+    filmingScore: avgQuality,
+    editGrid: createEditGridState(gridSize, tray),
+    filmingContext: selectedSources[0]?.context,
+    consumedSourceIds: uniqueIds,
+  };
+
+  const summaryText = `Mở Bảng Dựng ${gridSize}×${gridSize} từ ${selectedSources.length} Source (điểm nền ${avgQuality}/100, -${staminaCost} Thể lực).`;
+  const nextState = appendLog(
+    {
+      ...state,
+      rngState: rng.getState(),
+      activeProduction: session,
+      creator: {
+        ...state.creator,
+        vitals: patchVitals(state.creator, {
+          staminaDelta: -staminaCost,
+          hungerDelta: -hungerCost,
+        }),
+      },
+    },
+    'content',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'START_EDIT_FROM_SOURCES',
+    month: state.currentMonth,
+    day: getCurrentDay(state),
+    summaryText,
+  });
+}

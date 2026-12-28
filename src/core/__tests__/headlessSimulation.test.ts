@@ -173,7 +173,12 @@ function simulateHeadlessRun(initial: RunState, style: Playstyle): RunState {
         state = prod.state;
       } else {
         const gig = dispatchAction(state, { type: 'SIDE_GIG' });
-        if (gig.ok) state = gig.state;
+        if (gig.ok) {
+          state = gig.state;
+        } else {
+          const end = dispatchAction(state, { type: 'END_MONTH' });
+          if (end.ok) state = end.state;
+        }
       }
     }
 

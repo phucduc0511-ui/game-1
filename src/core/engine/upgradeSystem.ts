@@ -6,17 +6,21 @@ import type {
   EquipmentTier,
   RunState,
 } from '@game-types/index';
+import { BALANCE } from '../config';
 import { CARD_IDS, CARD_TUNING } from '../data/cardsAndEvents';
 import { getBackground } from '../data/lifeSim';
 import { COURSES, ENVIRONMENTS, EQUIPMENT, EQUIPMENT_SLOTS } from '../data/upgrades';
+import { advanceCalendarDays } from './dayCycle';
 import {
   adjustStressDelta,
   appendLog,
   clampStat,
-  clampVitals,
   failResult,
+  getCurrentDay,
+  getStamina,
   hasCard,
   okResult,
+  patchVitals,
 } from './stateHelpers';
 
 export function getEffectiveCourseCost(creator: CreatorState, baseCost: number): number {
@@ -30,7 +34,11 @@ export function getEffectiveEquipmentCost(creator: CreatorState, baseCost: numbe
   return Math.max(0, Math.round(baseCost * discountFactor));
 }
 
-export function performTakeCourse(state: RunState, courseId: string): ActionResult {
+export function performTakeCourse(
+  state: RunState,
+  courseId: string,
+  settleMonthEnd?: (monthEndState: RunState) => ActionResult,
+): ActionResult {
   const course = COURSES.find((c) => c.id === courseId);
   if (!course) {
     return failResult(state, 'INVALID_PAYLOAD', `Khóa học "${courseId}" không tồn tại.`);
@@ -45,8 +53,15 @@ export function performTakeCourse(state: RunState, courseId: string): ActionResu
       `Cần ${course.targetSkill} >= ${course.minSkillRequired} để học "${course.name}".`,
     );
   }
-  if (state.actionPointsRemaining < course.apCost) {
-    return failResult(state, 'INSUFFICIENT_AP', `Cần ${course.apCost} AP để tham gia khóa học.`);
+
+  const staminaCost = Math.max(12, course.energyCost * 2);
+  const currentStamina = getStamina(creator);
+  if (currentStamina < staminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để học "${course.name}" (cần ${staminaCost}, hiện có ${currentStamina}).`,
+    );
   }
 
   const effectiveCost = getEffectiveCourseCost(creator, course.cost);
@@ -67,12 +82,17 @@ export function performTakeCourse(state: RunState, courseId: string): ActionResu
       ? adjustStressDelta(creator, course.stressDelta)
       : course.stressDelta;
 
+  const daysSpent =
+    course.minSkillRequired > 0
+      ? BALANCE.dayCycle.courseDaysPro
+      : BALANCE.dayCycle.courseDaysBasic;
+
   const updatedCreator: CreatorState = {
     ...creator,
-    vitals: clampVitals({
-      energy: creator.vitals.energy - course.energyCost,
-      health: creator.vitals.health,
-      stress: creator.vitals.stress + stressDelta,
+    vitals: patchVitals(creator, {
+      staminaDelta: -staminaCost,
+      hungerDelta: -BALANCE.dayCycle.courseHungerCost,
+      stressDelta,
     }),
     finances: {
       ...creator.finances,
@@ -84,21 +104,30 @@ export function performTakeCourse(state: RunState, courseId: string): ActionResu
     },
   };
 
-  const summaryText = `Hoàn thành "${course.name}": +${effectiveGain} ${course.targetSkill} (-${effectiveCost} tiền).`;
-  const nextState = appendLog(
-    {
-      ...state,
-      actionPointsRemaining: state.actionPointsRemaining - course.apCost,
-      creator: updatedCreator,
-    },
-    'upgrade',
-    summaryText,
-  );
+  let workingState: RunState = {
+    ...state,
+    actionPointsRemaining: Math.max(0, state.actionPointsRemaining - course.apCost),
+    creator: updatedCreator,
+  };
 
-  return okResult(nextState, {
+  if (settleMonthEnd) {
+    const advanced = advanceCalendarDays(workingState, daysSpent, settleMonthEnd, {
+      recoverSleepEachDay: false,
+    });
+    workingState = advanced.state;
+  }
+
+  const summaryText = `Hoàn thành "${course.name}" (${daysSpent} ngày): +${effectiveGain} ${course.targetSkill} (-${effectiveCost} tiền, -${staminaCost} Thể lực).`;
+  workingState = appendLog(workingState, 'upgrade', summaryText);
+
+  return okResult(workingState, {
     actionType: 'TAKE_COURSE',
-    month: state.currentMonth,
+    month: workingState.currentMonth,
+    day: getCurrentDay(workingState),
     summaryText,
+    ...(workingState.isEnded && workingState.summary
+      ? { runEndedSummary: workingState.summary }
+      : {}),
   });
 }
 
@@ -152,6 +181,7 @@ export function performBuyEquipment(
   return okResult(nextState, {
     actionType: 'BUY_EQUIPMENT',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -204,6 +234,7 @@ export function performUpgradeEnvironment(
   return okResult(nextState, {
     actionType: 'UPGRADE_ENVIRONMENT',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }

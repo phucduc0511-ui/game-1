@@ -1,12 +1,16 @@
 import type { GameConfig } from '@game-types/index';
 
 /**
- * Default Sprint 1 career configuration (5-8 years = 60-96 months).
+ * Sprint 2A career configuration: 5-year horizon (60 months × 28 days),
+ * 12-slot raw source hard drive, and stamina/hunger daily loop.
  * Owned by [GAMEPLAY].
  */
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  careerMilestoneMonths: 60,
-  maxCareerMonths: 96,
+  careerMilestoneMonths: 36,
+  maxCareerMonths: 60,
+  maxYears: 5,
+  daysPerMonth: 28,
+  maxSourceStorage: 12,
   minRetireMonth: 12,
   actionPointsPerMonth: 3,
   baseStartingCash: 800,
@@ -15,11 +19,11 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
 };
 
 /**
- * Internal balance knobs (Sprint 1 starting values).
+ * Internal balance knobs (Sprint 2A).
  * Not part of the `src/types/` contract — tune freely inside `src/core/`.
  */
 export const BALANCE = {
-  /** Block-Edit (GDD §5) */
+  /** Block-Edit (GDD §5 & §7.3) */
   edit: {
     lineBonusPerLine: 0.08,
     fullGridBonus: 1.2,
@@ -44,10 +48,38 @@ export const BALANCE = {
   /** Production costs */
   production: {
     apCost: { standard: 1, ambitious: 2 },
+    staminaCost: { standard: 22, ambitious: 36 },
+    hungerCost: { standard: 14, ambitious: 22 },
+    editStaminaCost: { standard: 16, ambitious: 26 },
+    editHungerCost: { standard: 10, ambitious: 16 },
     ambitiousSupplyMultiplier: 1.5,
     ambitiousVitalsMultiplier: 1.6,
     ambitiousQualityMultiplier: 1.15,
     secondaryNicheSupplyShare: 0.5,
+  },
+  /** Daily cycle, stamina & hunger (Sprint 2A) */
+  dayCycle: {
+    daysPerMonth: 28,
+    initialHunger: 80,
+    sleepBaseStaminaRestore: 62,
+    sleepHungerDrop: 18,
+    sleepStressRelief: 2,
+    /** Hunger < 25 penalizes sleep stamina recovery & adds light stress */
+    hungryThreshold: 25,
+    hungryStaminaPenalty: 22,
+    hungryStressPenalty: 4,
+    /** Starving (< 20) also drains health when sleeping */
+    starvingThreshold: 20,
+    starvingHealthPenalty: 3,
+    /** Multi-day actions */
+    courseDaysBasic: 2,
+    courseDaysPro: 3,
+    courseHungerCost: 14,
+    socialStaminaCost: 16,
+    socialHungerCost: 8,
+    sideGigStaminaCost: 26,
+    sideGigHungerCost: 16,
+    restHungerCost: 6,
   },
   /** Content performance (GDD §3.3 & §4) */
   content: {
@@ -65,7 +97,7 @@ export const BALANCE = {
     lowEnergyQualityMultiplier: 0.85,
     viralMinMultiplier: 3,
     viralMaxMultiplier: 6,
-    viralChanceCap: 0.6,
+    viralChanceCap: 0.65,
     noiseMin: 0.85,
     noiseMax: 1.15,
     evergreenViewShare: 0.05,
@@ -77,6 +109,10 @@ export const BALANCE = {
     /** Sub conversion is divided by (1 + subs / softCap) to slow down huge channels */
     subConversionSoftCap: 60_000,
     coreFanRateByGrade: { D: 0.02, C: 0.04, B: 0.07, A: 0.11, S: 0.15, SS: 0.2 },
+    /** Drama + Booking adjacency backlash penalty */
+    dramaBookingPayoutFactor: 0.75,
+    dramaBookingReputationPenalty: -6,
+    dramaHookStressRisk: 5,
   },
   /** Life sim (GDD §3) */
   life: {

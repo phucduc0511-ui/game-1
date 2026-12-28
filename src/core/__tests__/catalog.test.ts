@@ -29,10 +29,10 @@ describe('Sprint 1 static catalog', () => {
     }
   });
 
-  it('defines platform monetization gates (YouTube 1.000, TikTok 10.000)', () => {
+  it('defines platform monetization gates (YouTube 650, TikTok 6.500)', () => {
     const byId = Object.fromEntries(PLATFORMS.map((p) => [p.id, p]));
-    expect(byId.youtube?.monetizationThreshold).toBe(1_000);
-    expect(byId.tiktok?.monetizationThreshold).toBe(10_000);
+    expect(byId.youtube?.monetizationThreshold).toBe(650);
+    expect(byId.tiktok?.monetizationThreshold).toBe(6_500);
   });
 
   it('has 3 backgrounds, 3 social actions and 2 rest options', () => {
@@ -109,6 +109,11 @@ describe('Sprint 1 static catalog', () => {
     expect(GAME_CATALOG.niches).toBe(NICHES);
     expect(GAME_CATALOG.developmentCards).toHaveLength(12);
     expect(GAME_CATALOG.metaUpgrades).toHaveLength(12);
-    expect(GAME_CATALOG.config.maxCareerMonths).toBe(96);
+    expect(GAME_CATALOG.config.maxCareerMonths).toBe(60);
+    expect(GAME_CATALOG.config.maxYears).toBe(5);
+    expect(GAME_CATALOG.config.daysPerMonth).toBe(28);
+    expect(GAME_CATALOG.meals?.length).toBeGreaterThanOrEqual(5);
+    expect(GAME_CATALOG.filmingIncidents?.length).toBeGreaterThanOrEqual(10);
+    expect(GAME_CATALOG.polyominoTemplates?.length).toBeGreaterThanOrEqual(15);
   });
 });

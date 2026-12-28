@@ -7,7 +7,7 @@ import type {
   NicheMasteryMap,
   RunState,
 } from '@game-types/index';
-import { DEFAULT_GAME_CONFIG } from '../config';
+import { BALANCE, DEFAULT_GAME_CONFIG } from '../config';
 import { BACKGROUND_STARTING_STRESS, getBackground } from '../data/lifeSim';
 import { META_EFFECTS } from '../data/metaUpgrades';
 import { ALL_TALENT_IDS, NICHES, TREND_TOPICS } from '../data/niches';
@@ -17,7 +17,8 @@ import { getUnlockedNiches } from './legacySystem';
 import { clampStat } from './stateHelpers';
 
 /**
- * Initializes a brand-new career run applying Starting Background traits,
+ * Initializes a brand-new Sprint 2A career run (5 years × 28 days, stamina + hunger,
+ * empty 12-slot `sourceLibrary`, `foodInventory`) applying Starting Background traits,
  * Personal Talent, and all purchased Roguelite Legacy Tree bonuses.
  */
 export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): RunState {
@@ -92,14 +93,18 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
     1,
     DEFAULT_GAME_CONFIG.actionPointsPerMonth - bg.reservedApPerMonth,
   );
+  const startingStamina = clampStat(100 - (bg.reservedStaminaPerDay ?? 0));
 
   return {
+    schemaVersion: 2,
     runNumber: metaState.totalRunsCompleted + 1,
     seed,
     rngState: rng.getState(),
     currentMonth: 1,
+    currentDay: 1,
     actionPointsRemaining,
     unlockedNiches,
+    sourceLibrary: [],
     creator: {
       name: creatorName,
       background: options.background,
@@ -107,7 +112,9 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
       startingNiche,
       talents: [startingTalent],
       vitals: {
-        energy: 100,
+        energy: startingStamina,
+        stamina: startingStamina,
+        hunger: BALANCE.dayCycle.initialHunger,
         health: 100,
         stress: BACKGROUND_STARTING_STRESS[options.background],
       },
@@ -123,6 +130,14 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
         family: 65,
         friends: 60,
         partner_collab: 40,
+      },
+      lastSocialMonth: {
+        family: 1,
+        friends: 1,
+        partner_collab: 1,
+      },
+      foodInventory: {
+        instant_noodles: 2,
       },
       skills: {
         editing: clampStat(5 + metaState.upgrades.innate_editing * META_EFFECTS.skillPerLevel),
@@ -178,8 +193,9 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
       {
         id: 'init-1',
         month: 1,
+        day: 1,
         kind: 'system',
-        message: `${creatorName} bắt đầu hành trình Content Creator (${bg.name} · Ngành ${startingNiche}).`,
+        message: `${creatorName} bắt đầu hành trình Content Creator 5 năm (${bg.name} · Ngành ${startingNiche}).`,
       },
     ],
     isEnded: false,

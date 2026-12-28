@@ -15,6 +15,7 @@ import { ALL_TALENT_IDS } from '../data/niches';
 import { getPlatform } from '../data/platforms';
 import { createRng, type SeededRng } from '../rng';
 import { simulateContentPerformance } from './contentSimulator';
+import { advanceCalendarDays, performBuyMeal, performEatMeal } from './dayCycle';
 import {
   autoPackBlocks,
   placeBlockOnGrid,
@@ -39,16 +40,24 @@ import {
   calculateSupplyCost,
   createProductionSession,
   evaluateFilmingInput,
+  getDefaultContextForNiche,
   simulateAutoProductionMiniGames,
   validateContentDraft,
 } from './productionSession';
 import {
+  createDramaSourceFromIncident,
+  performDeleteSource,
+  performFilmSource,
+  performStartEditFromSources,
+} from './sourceLibrary';
+import {
   adjustStressDelta,
   appendLog,
   clampStat,
-  clampVitals,
   failResult,
+  getCurrentDay,
   okResult,
+  patchVitals,
 } from './stateHelpers';
 import {
   performBuyEquipment,
@@ -161,12 +170,12 @@ function handleStartProduction(
     },
   };
 
-  const summaryText = `Bắt đầu quay clip ${action.payload.primaryNiche} trên ${action.payload.platform} (-${check.apCost} AP, -${check.supplyCost} vật tư).`;
+  const summaryText = `Bắt đầu quay clip ${action.payload.primaryNiche} trên ${action.payload.platform} (-${check.staminaCost} Thể lực, -${check.supplyCost} vật tư).`;
   const nextState = appendLog(
     {
       ...state,
       rngState: rng.getState(),
-      actionPointsRemaining: state.actionPointsRemaining - check.apCost,
+      actionPointsRemaining: Math.max(0, state.actionPointsRemaining - check.apCost),
       creator: updatedCreator,
       activeProduction: session,
     },
@@ -177,6 +186,7 @@ function handleStartProduction(
   return okResult(nextState, {
     actionType: 'START_PRODUCTION',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -209,12 +219,26 @@ function handleSubmitFilming(
       : evalRes.stressDelta;
   const updatedCreator: CreatorState = {
     ...state.creator,
-    vitals: clampVitals({
-      energy: state.creator.vitals.energy + evalRes.energyDelta,
-      health: state.creator.vitals.health,
-      stress: state.creator.vitals.stress + stressDelta,
+    vitals: patchVitals(state.creator, {
+      staminaDelta: evalRes.energyDelta,
+      stressDelta,
     }),
   };
+
+  let nextSourceLibrary = state.sourceLibrary ?? [];
+  let createdDramaSource = undefined;
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12;
+  if (evalRes.filmAsDrama && nextSourceLibrary.length < maxStorage) {
+    createdDramaSource = createDramaSourceFromIncident({
+      state,
+      context: session.filmingContext ?? getDefaultContextForNiche(session.draft.primaryNiche),
+      niche: session.draft.primaryNiche,
+      quality: evalRes.filmingScore,
+      incidentTitle: evalRes.incidentTitle ?? 'Sự cố hậu trường',
+      rng,
+    });
+    nextSourceLibrary = [...nextSourceLibrary, createdDramaSource];
+  }
 
   const nextSession = advanceSessionToEditing({
     session,
@@ -224,18 +248,23 @@ function handleSubmitFilming(
     rng,
   });
 
-  const summaryText = `Hoàn tất Pha Quay (${evalRes.filmingScore}/100 điểm) → chuyển sang Bảng Edit ${nextSession.editGrid?.size}×${nextSession.editGrid?.size}.`;
+  const summaryText = createdDramaSource
+    ? `🎬 Quay luôn làm hậu trường (${evalRes.filmingScore}/100) → đã lưu Source Drama vào ổ cứng & mở Bảng Edit ${nextSession.editGrid?.size}×${nextSession.editGrid?.size}!`
+    : `Hoàn tất Pha Quay (${evalRes.filmingScore}/100 điểm) → chuyển sang Bảng Edit ${nextSession.editGrid?.size}×${nextSession.editGrid?.size}.`;
   return okResult(
     {
       ...state,
       rngState: rng.getState(),
+      sourceLibrary: nextSourceLibrary,
       creator: updatedCreator,
       activeProduction: nextSession,
     },
     {
       actionType: 'SUBMIT_FILMING',
       month: state.currentMonth,
+      day: getCurrentDay(state),
       summaryText,
+      ...(createdDramaSource ? { createdSource: createdDramaSource } : {}),
     },
   );
 }
@@ -258,7 +287,9 @@ function handleFinishProduction(state: RunState): ActionResult {
   const bookingOffer = session.draft.bookingOfferId
     ? state.acceptedBookingOffers.find((b) => b.id === session.draft.bookingOfferId)
     : undefined;
-  const supplyCost = calculateSupplyCost(state.creator, session.draft);
+  const supplyCost = session.consumedSourceIds?.length
+    ? 0
+    : calculateSupplyCost(state.creator, session.draft);
 
   const sim = simulateContentPerformance({
     state,
@@ -288,6 +319,12 @@ function handleFinishProduction(state: RunState): ActionResult {
     );
   }
 
+  const consumedSet = new Set(session.consumedSourceIds ?? []);
+  const remainingSourceLibrary =
+    consumedSet.size > 0
+      ? (state.sourceLibrary ?? []).filter((src) => !consumedSet.has(src.id))
+      : (state.sourceLibrary ?? []);
+
   const summaryText = `Xuất clip [${sim.result.grade}] (${sim.result.qualityScore}đ): ${sim.result.views} views, +${sim.result.newSubscribers} sub, +${sim.result.revenue} doanh thu.`;
   const nextRecent = [sim.result, ...state.recentContent].slice(0, 24);
 
@@ -295,6 +332,7 @@ function handleFinishProduction(state: RunState): ActionResult {
     {
       ...state,
       rngState: rng.getState(),
+      sourceLibrary: remainingSourceLibrary,
       creator: sim.updatedCreator,
       activeProduction: null,
       acceptedBookingOffers: sim.remainingAcceptedBookings,
@@ -344,7 +382,7 @@ function handleProduceContentAuto(
   };
   const preDeductedState: RunState = {
     ...state,
-    actionPointsRemaining: state.actionPointsRemaining - check.apCost,
+    actionPointsRemaining: Math.max(0, state.actionPointsRemaining - check.apCost),
     creator: preDeductedCreator,
   };
 
@@ -546,10 +584,10 @@ function applyEventEffect(creator: CreatorState, effect: EventChoiceEffect): Cre
   const cashDelta = effect.cashDelta ?? 0;
   return {
     ...creator,
-    vitals: clampVitals({
-      energy: creator.vitals.energy + (effect.energyDelta ?? 0),
-      health: creator.vitals.health + (effect.healthDelta ?? 0),
-      stress: creator.vitals.stress + stressDelta,
+    vitals: patchVitals(creator, {
+      staminaDelta: effect.energyDelta ?? 0,
+      healthDelta: effect.healthDelta ?? 0,
+      stressDelta,
     }),
     finances: {
       ...creator.finances,
@@ -622,6 +660,7 @@ function handleResolveEvent(state: RunState, choiceId: string): ActionResult {
   return okResult(workingState, {
     actionType: 'RESOLVE_EVENT',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -656,6 +695,7 @@ function handleRespondBooking(state: RunState, accept: boolean): ActionResult {
   return okResult(nextState, {
     actionType: 'RESPOND_BOOKING',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -691,18 +731,18 @@ function handleEndMonth(state: RunState): ActionResult {
     );
   }
 
-  // 2. Check full 8-year career completion at end of Month 96
+  // 2. Check full 5-year career completion at end of Month 60
   if (state.currentMonth >= DEFAULT_GAME_CONFIG.maxCareerMonths) {
     return finalizeEndedRun(
       endOfMonthState,
       'career_completed',
       'END_MONTH',
-      'Hoàn thành trọn vẹn 8 năm (96 tháng) sự nghiệp Content Creator trong vinh quang!',
+      `Hoàn thành trọn vẹn ${DEFAULT_GAME_CONFIG.maxYears ?? 5} năm (${DEFAULT_GAME_CONFIG.maxCareerMonths} tháng) sự nghiệp Content Creator trong vinh quang!`,
       { upkeepPaid },
     );
   }
 
-  // 3. Transition to next month
+  // 3. Transition to Day 1 of next month
   const nextMonth = state.currentMonth + 1;
   const rng = createRng(state.rngState);
 
@@ -712,7 +752,7 @@ function handleEndMonth(state: RunState): ActionResult {
     (offer) => offer.expiresAtMonth >= nextMonth,
   );
 
-  // New Year Development Card draft (Months 13, 25, 37, 49, 61, 73, 85)
+  // New Year Development Card draft (Months 13, 25, 37, 49)
   const isNewYear = (nextMonth - 1) % 12 === 0;
   const yearNumber = Math.floor((nextMonth - 1) / 12) + 1;
   const triggeredDraft = isNewYear
@@ -727,6 +767,7 @@ function handleEndMonth(state: RunState): ActionResult {
     ...endOfMonthState,
     rngState: rng.getState(),
     currentMonth: nextMonth,
+    currentDay: 1,
     actionPointsRemaining: refresh.actionPoints,
     creator: refresh.creator,
     currentTrend: nextTrend,
@@ -739,7 +780,7 @@ function handleEndMonth(state: RunState): ActionResult {
   const triggeredBooking = rollMonthlyBookingOffer(refresh.creator, nextMonth, rng);
 
   const summaryParts = [
-    `Sang Tháng ${nextMonth} (chi phí -${upkeepPaid}`,
+    `Sang Tháng ${nextMonth} · Ngày 1 (chi phí -${upkeepPaid}`,
     refresh.salaryEarned > 0 ? `, lương/trợ cấp +${refresh.salaryEarned}` : '',
     refresh.passiveIncomeEarned > 0 ? `, thụ động YT +${refresh.passiveIncomeEarned}` : '',
     `). Trend: "${nextTrend.topicTitle}" (${nextTrend.hotNiche}).`,
@@ -761,13 +802,14 @@ function handleEndMonth(state: RunState): ActionResult {
     workingState = appendLog(
       workingState,
       'life',
-      '🎓 Chúc mừng tốt nghiệp Đại học! Bạn chính thức có trọn 3 AP/tháng làm Creator Full-time.',
+      '🎓 Chúc mừng tốt nghiệp Đại học! Bạn chính thức làm Creator Full-time (không còn trừ thể lực đi học mỗi ngày).',
     );
   }
 
   return okResult(workingState, {
     actionType: 'END_MONTH',
     month: nextMonth,
+    day: 1,
     summaryText,
     upkeepPaid,
     salaryEarned: refresh.salaryEarned,
@@ -775,6 +817,57 @@ function handleEndMonth(state: RunState): ActionResult {
     ...(triggeredEvent ? { triggeredEvent } : {}),
     ...(triggeredBooking ? { triggeredBooking } : {}),
     ...(triggeredDraft ? { triggeredDevelopmentDraft: triggeredDraft } : {}),
+  });
+}
+
+/**
+ * Sprint 2A `sleepNextDay(state)`: advances `currentDay + 1`, restores stamina (penalized when hungry),
+ * and automatically settles the month when crossing Day 28 -> Day 1 of the next month.
+ */
+export function sleepNextDay(state: RunState): ActionResult {
+  if (state.isEnded) {
+    return failResult(state, 'RUN_ALREADY_ENDED', 'Kiếp chơi này đã kết thúc.');
+  }
+  const advanced = advanceCalendarDays(state, 1, handleEndMonth, {
+    recoverSleepEachDay: true,
+  });
+
+  if (advanced.monthEndedResult && advanced.monthEndedResult.ok) {
+    const monthReport = advanced.monthEndedResult.report;
+    const finalState = advanced.state;
+    return okResult(finalState, {
+      ...monthReport,
+      actionType: 'SLEEP_NEXT_DAY',
+      month: finalState.currentMonth,
+      day: getCurrentDay(finalState),
+      summaryText: `Ngủ qua Ngày 28 → ${monthReport.summaryText}`,
+    });
+  }
+
+  const nextState = advanced.state;
+  const vitalFailure = detectVitalFailure(nextState.creator);
+  if (vitalFailure) {
+    return finalizeEndedRun(
+      nextState,
+      vitalFailure,
+      'SLEEP_NEXT_DAY',
+      vitalFailure === 'burnout'
+        ? 'Bạn bị Burnout khi đi ngủ trong tình trạng quá căng thẳng & đói!'
+        : 'Cơ thể suy kiệt do nhịn đói nhiều ngày!',
+    );
+  }
+
+  const nextDay = getCurrentDay(nextState);
+  const summaryText = advanced.sleptHungry
+    ? `Ngủ sang Ngày ${nextDay} (đói bụng: chỉ hồi +${advanced.staminaRecoveredTotal} Thể lực, +Stress nhẹ).`
+    : `Ngủ ngon sang Ngày ${nextDay} (+${advanced.staminaRecoveredTotal} Thể lực).`;
+
+  const logged = appendLog(nextState, 'life', summaryText);
+  return okResult(logged, {
+    actionType: 'SLEEP_NEXT_DAY',
+    month: logged.currentMonth,
+    day: nextDay,
+    summaryText,
   });
 }
 
@@ -854,6 +947,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
         {
           actionType: 'PLACE_EDIT_BLOCK',
           month: state.currentMonth,
+          day: getCurrentDay(state),
           summaryText: `Đã đặt khối "${action.payload.blockId}" lên bảng dựng.`,
         },
       );
@@ -875,6 +969,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
         {
           actionType: 'REMOVE_EDIT_BLOCK',
           month: state.currentMonth,
+          day: getCurrentDay(state),
           summaryText: `Đã nhấc khối "${action.payload.blockId}" về khay.`,
         },
       );
@@ -886,7 +981,11 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       }
       const rotated = rotateTrayBlockInGrid(session.editGrid, action.payload.blockId);
       if (!rotated.ok) {
-        return failResult(state, 'INVALID_PAYLOAD', rotated.reason);
+        return failResult(
+          state,
+          rotated.locked ? 'BLOCK_ROTATION_LOCKED' : 'INVALID_PAYLOAD',
+          rotated.reason,
+        );
       }
       return okResult(
         {
@@ -896,6 +995,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
         {
           actionType: 'ROTATE_TRAY_BLOCK',
           month: state.currentMonth,
+          day: getCurrentDay(state),
           summaryText: `Đã xoay khối "${action.payload.blockId}" 90°.`,
         },
       );
@@ -914,15 +1014,33 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
         {
           actionType: 'AUTO_PACK_EDIT_GRID',
           month: state.currentMonth,
+          day: getCurrentDay(state),
           summaryText: '⚡ Đã tự động xếp tối ưu các khối vào bảng dựng.',
         },
       );
     }
     case 'FINISH_PRODUCTION':
       return handleFinishProduction(state);
+    case 'FILM_SOURCE':
+      return performFilmSource(state, action.payload, handleEndMonth);
+    case 'DELETE_SOURCE':
+      return performDeleteSource(state, action.payload.sourceId);
+    case 'START_EDIT_FROM_SOURCES':
+      return performStartEditFromSources(state, action.payload);
+    case 'BUY_MEAL':
+      return performBuyMeal(
+        state,
+        action.payload.mealId,
+        action.payload.quantity ?? 1,
+        action.payload.eatImmediately ?? false,
+      );
+    case 'EAT_MEAL':
+      return performEatMeal(state, action.payload.mealId);
+    case 'SLEEP_NEXT_DAY':
+      return sleepNextDay(state);
     case 'TAKE_COURSE': {
-      const res = performTakeCourse(state, action.payload.courseId);
-      if (res.ok) {
+      const res = performTakeCourse(state, action.payload.courseId, handleEndMonth);
+      if (res.ok && !res.state.isEnded) {
         const vitalFailure = detectVitalFailure(res.state.creator);
         if (vitalFailure) {
           const reasonLabel =
@@ -968,17 +1086,6 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       return handleResolveEvent(state, action.payload.choiceId);
     case 'END_MONTH':
       return handleEndMonth(state);
-    case 'FILM_SOURCE':
-    case 'DELETE_SOURCE':
-    case 'START_EDIT_FROM_SOURCES':
-    case 'BUY_MEAL':
-    case 'EAT_MEAL':
-    case 'SLEEP_NEXT_DAY':
-      return failResult(
-        state,
-        'NOT_IMPLEMENTED',
-        `Hành động Sprint 2A "${action.type}" đang chờ [GAMEPLAY] triển khai.`,
-      );
     case 'RETIRE_RUN': {
       if (state.currentMonth < DEFAULT_GAME_CONFIG.minRetireMonth) {
         return failResult(

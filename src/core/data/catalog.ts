@@ -1,8 +1,9 @@
 import type { GameCatalog } from '@game-types/index';
 import { DEFAULT_GAME_CONFIG } from '../config';
-import { FIXED_EDIT_BLOCKS } from './blocks';
-import { DEVELOPMENT_CARDS, RANDOM_EVENTS } from './cardsAndEvents';
+import { FIXED_EDIT_BLOCKS, POLYOMINO_TEMPLATES } from './blocks';
+import { DEVELOPMENT_CARDS, FILMING_INCIDENTS, RANDOM_EVENTS } from './cardsAndEvents';
 import { BACKGROUNDS, SOCIAL_ACTIONS } from './lifeSim';
+import { MEALS } from './meals';
 import { META_UPGRADES } from './metaUpgrades';
 import { NICHES, TALENTS } from './niches';
 import { PLATFORMS } from './platforms';
@@ -24,4 +25,7 @@ export const GAME_CATALOG: GameCatalog = {
   developmentCards: DEVELOPMENT_CARDS,
   events: RANDOM_EVENTS,
   metaUpgrades: META_UPGRADES,
+  meals: MEALS,
+  filmingIncidents: FILMING_INCIDENTS,
+  polyominoTemplates: POLYOMINO_TEMPLATES,
 };

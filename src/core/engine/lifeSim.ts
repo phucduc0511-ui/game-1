@@ -28,17 +28,25 @@ import {
   clampStat,
   clampVitals,
   failResult,
+  getCurrentDay,
+  getStamina,
   hasCard,
   okResult,
+  patchVitals,
 } from './stateHelpers';
 
 const RELATIONSHIP_IDS: ReadonlyArray<RelationshipId> = ['family', 'friends', 'partner_collab'];
 
-/** Extracts the most recent month a social action was taken for `relationship` from deterministic log IDs. */
+/** Extracts the most recent month a social action was taken for `relationship`. */
 export function getLastSocialMonth(
   logs: ReadonlyArray<MonthlyLogEntry>,
   relationship: RelationshipId,
+  creator?: CreatorState,
 ): number {
+  const tracked = creator?.lastSocialMonth?.[relationship];
+  if (typeof tracked === 'number' && Number.isFinite(tracked) && tracked >= 1) {
+    return tracked;
+  }
   const prefix = `social:${relationship}:`;
   for (let i = logs.length - 1; i >= 0; i -= 1) {
     const entry = logs[i];
@@ -54,8 +62,14 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
   if (!actionDef) {
     return failResult(state, 'INVALID_PAYLOAD', 'Mối quan hệ không hợp lệ.');
   }
-  if (state.actionPointsRemaining < actionDef.apCost) {
-    return failResult(state, 'INSUFFICIENT_AP', 'Không đủ AP để giao tiếp xã hội.');
+  const staminaCost = BALANCE.dayCycle.socialStaminaCost;
+  const currentStamina = getStamina(state.creator);
+  if (currentStamina < staminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để "${actionDef.label}" (cần ${staminaCost}, hiện có ${currentStamina}).`,
+    );
   }
   if (state.creator.finances.cash < actionDef.cashCost) {
     return failResult(
@@ -72,10 +86,10 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
 
   const updatedCreator: CreatorState = {
     ...state.creator,
-    vitals: clampVitals({
-      energy: state.creator.vitals.energy + actionDef.energyDelta,
-      health: state.creator.vitals.health,
-      stress: state.creator.vitals.stress + totalStressDelta,
+    vitals: patchVitals(state.creator, {
+      staminaDelta: -staminaCost,
+      hungerDelta: -BALANCE.dayCycle.socialHungerCost,
+      stressDelta: totalStressDelta,
     }),
     finances: {
       ...state.creator.finances,
@@ -85,14 +99,20 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
       ...state.creator.relationships,
       [relationship]: clampStat(prevValue + actionDef.relationshipGain),
     },
+    lastSocialMonth: {
+      family: state.creator.lastSocialMonth?.family ?? 1,
+      friends: state.creator.lastSocialMonth?.friends ?? 1,
+      partner_collab: state.creator.lastSocialMonth?.partner_collab ?? 1,
+      [relationship]: state.currentMonth,
+    },
   };
 
   const logId = `social:${relationship}:${state.currentMonth}:${state.logs.length + 1}`;
-  const summaryText = `${actionDef.label}: +${actionDef.relationshipGain} quan hệ, ${totalStressDelta} Stress.`;
+  const summaryText = `${actionDef.label}: +${actionDef.relationshipGain} quan hệ, ${totalStressDelta} Stress (-${staminaCost} Thể lực).`;
   const nextState = appendLog(
     {
       ...state,
-      actionPointsRemaining: state.actionPointsRemaining - actionDef.apCost,
+      actionPointsRemaining: Math.max(0, state.actionPointsRemaining - actionDef.apCost),
       creator: updatedCreator,
     },
     'life',
@@ -103,6 +123,7 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
   return okResult(nextState, {
     actionType: 'SOCIALIZE',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -145,6 +166,7 @@ export function performBorrowFromFamily(state: RunState): ActionResult {
   return okResult(nextState, {
     actionType: 'BORROW_FROM_FAMILY',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -186,8 +208,8 @@ export function performQuitDayJob(state: RunState): ActionResult {
   };
 
   const summaryText = wasStudent
-    ? 'Bảo lưu việc học để tập trung làm Content Creator Full-time (3 AP/tháng)!'
-    : 'Chính thức nghỉ việc văn phòng để làm Content Creator Full-time (3 AP/tháng)!';
+    ? 'Bảo lưu việc học để tập trung làm Content Creator Full-time (không còn trừ thể lực đi học mỗi ngày)!'
+    : 'Chính thức nghỉ việc văn phòng để làm Content Creator Full-time (không còn trừ thể lực đi làm mỗi ngày)!';
 
   const nextState = appendLog(
     {
@@ -205,6 +227,7 @@ export function performQuitDayJob(state: RunState): ActionResult {
   return okResult(nextState, {
     actionType: 'QUIT_DAY_JOB',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -213,9 +236,6 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
   const option = REST_OPTIONS.find((r) => r.id === optionId);
   if (!option) {
     return failResult(state, 'INVALID_PAYLOAD', 'Lựa chọn nghỉ ngơi không hợp lệ.');
-  }
-  if (state.actionPointsRemaining < option.apCost) {
-    return failResult(state, 'INSUFFICIENT_AP', 'Không đủ AP để nghỉ ngơi.');
   }
   if (state.creator.finances.cash < option.cashCost) {
     return failResult(
@@ -227,10 +247,11 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
 
   const updatedCreator: CreatorState = {
     ...state.creator,
-    vitals: clampVitals({
-      energy: state.creator.vitals.energy + option.energyDelta,
-      health: state.creator.vitals.health + option.healthDelta,
-      stress: state.creator.vitals.stress + option.stressDelta,
+    vitals: patchVitals(state.creator, {
+      staminaDelta: option.energyDelta,
+      hungerDelta: -BALANCE.dayCycle.restHungerCost,
+      healthDelta: option.healthDelta,
+      stressDelta: option.stressDelta,
     }),
     finances: {
       ...state.creator.finances,
@@ -238,11 +259,11 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
     },
   };
 
-  const summaryText = `${option.label}: +${option.energyDelta} Energy, +${option.healthDelta} Health, ${option.stressDelta} Stress.`;
+  const summaryText = `${option.label}: +${option.energyDelta} Thể lực, +${option.healthDelta} Health, ${option.stressDelta} Stress.`;
   const nextState = appendLog(
     {
       ...state,
-      actionPointsRemaining: state.actionPointsRemaining - option.apCost,
+      actionPointsRemaining: Math.max(0, state.actionPointsRemaining - option.apCost),
       creator: updatedCreator,
     },
     'life',
@@ -252,21 +273,28 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
   return okResult(nextState, {
     actionType: 'REST',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
 
 export function performSideGig(state: RunState): ActionResult {
-  if (state.actionPointsRemaining < SIDE_GIG.apCost) {
-    return failResult(state, 'INSUFFICIENT_AP', 'Không đủ AP để làm thêm Part-time.');
+  const staminaCost = BALANCE.dayCycle.sideGigStaminaCost;
+  const currentStamina = getStamina(state.creator);
+  if (currentStamina < staminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để làm thêm Part-time (cần ${staminaCost}, hiện có ${currentStamina}).`,
+    );
   }
   const stressGain = adjustStressDelta(state.creator, SIDE_GIG.stressDelta);
   const updatedCreator: CreatorState = {
     ...state.creator,
-    vitals: clampVitals({
-      energy: state.creator.vitals.energy + SIDE_GIG.energyDelta,
-      health: state.creator.vitals.health,
-      stress: state.creator.vitals.stress + stressGain,
+    vitals: patchVitals(state.creator, {
+      staminaDelta: -staminaCost,
+      hungerDelta: -BALANCE.dayCycle.sideGigHungerCost,
+      stressDelta: stressGain,
     }),
     finances: {
       ...state.creator.finances,
@@ -274,11 +302,11 @@ export function performSideGig(state: RunState): ActionResult {
     },
   };
 
-  const summaryText = `${SIDE_GIG.label}: +${SIDE_GIG.payout} tiền mặt (+${stressGain} Stress).`;
+  const summaryText = `${SIDE_GIG.label}: +${SIDE_GIG.payout} tiền mặt (-${staminaCost} Thể lực, +${stressGain} Stress).`;
   const nextState = appendLog(
     {
       ...state,
-      actionPointsRemaining: state.actionPointsRemaining - SIDE_GIG.apCost,
+      actionPointsRemaining: Math.max(0, state.actionPointsRemaining - SIDE_GIG.apCost),
       creator: updatedCreator,
     },
     'finance',
@@ -288,6 +316,7 @@ export function performSideGig(state: RunState): ActionResult {
   return okResult(nextState, {
     actionType: 'SIDE_GIG',
     month: state.currentMonth,
+    day: getCurrentDay(state),
     summaryText,
   });
 }
@@ -307,7 +336,7 @@ export function applyEndOfMonthLifeCosts(state: RunState): {
   const nextRelationships: RelationshipMap = { ...creator.relationships };
   for (const rel of RELATIONSHIP_IDS) {
     if (rel === 'family' && familyAnchor) continue;
-    const lastVisited = getLastSocialMonth(state.logs, rel);
+    const lastVisited = getLastSocialMonth(state.logs, rel, creator);
     if (state.currentMonth - lastVisited >= BALANCE.life.neglectMonths) {
       nextRelationships[rel] = clampStat(nextRelationships[rel] - BALANCE.life.neglectDecay);
     }
@@ -328,14 +357,13 @@ export function applyEndOfMonthLifeCosts(state: RunState): {
 
   const stressGain = adjustStressDelta(creator, rawMonthlyStress);
   const exhaustedHealthLoss =
-    creator.vitals.energy <= 0 ? BALANCE.life.healthDamageWhenExhausted : 0;
+    getStamina(creator) <= 0 ? BALANCE.life.healthDamageWhenExhausted : 0;
 
   const nextCreator: CreatorState = {
     ...creator,
-    vitals: clampVitals({
-      energy: creator.vitals.energy,
-      health: creator.vitals.health - exhaustedHealthLoss,
-      stress: creator.vitals.stress + stressGain,
+    vitals: patchVitals(creator, {
+      healthDelta: -exhaustedHealthLoss,
+      stressDelta: stressGain,
     }),
     finances: {
       ...creator.finances,
@@ -416,7 +444,9 @@ export function applyStartOfMonthRefresh(
   const refreshedCreator: CreatorState = {
     ...workingCreator,
     vitals: clampVitals({
-      energy: workingCreator.vitals.energy + energyRecovery,
+      energy: getStamina(workingCreator) + energyRecovery,
+      stamina: getStamina(workingCreator) + energyRecovery,
+      hunger: workingCreator.vitals.hunger ?? BALANCE.dayCycle.initialHunger,
       health: workingCreator.vitals.health,
       stress: workingCreator.vitals.stress - stressRelief,
     }),
