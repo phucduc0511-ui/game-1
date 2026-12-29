@@ -997,10 +997,15 @@ export function performFinishFilmingBatch(state: RunState): ActionResult {
   const committed = batch.capturedSources.slice(0, availableSlots);
   const nextLibrary = [...existing, ...committed];
 
+  const droppedCount = Math.max(0, batch.capturedSources.length - committed.length);
+  const overflowNote =
+    droppedCount > 0
+      ? ` ⚠️ Ổ cứng đã đầy ${maxStorage}/${maxStorage} ô — bỏ qua ${droppedCount} take vượt giới hạn.`
+      : '';
   const summaryText =
     committed.length > 0
-      ? `💾 Kết thúc phiên quay gộp: đã cất ${committed.length} Source vào ổ cứng (${nextLibrary.length}/${maxStorage} ô).`
-      : 'Đã đóng phiên quay gộp (chưa lưu thêm Source nào).';
+      ? `💾 Kết thúc phiên quay gộp: đã cất ${committed.length} Source vào ổ cứng (${nextLibrary.length}/${maxStorage} ô).${overflowNote}`
+      : `Đã đóng phiên quay gộp (chưa lưu thêm Source nào).${overflowNote}`;
 
   const nextState = appendLog(
     {

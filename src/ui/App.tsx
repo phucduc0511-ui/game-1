@@ -26,6 +26,7 @@ export function App() {
     buyMetaUpgrade,
     finishEndedRunToShop,
     dismissPublishedClip,
+    showToast,
     dismissToast,
   } = useGameEngine();
 
@@ -43,7 +44,7 @@ export function App() {
     <div
       className={
         isDashboard
-          ? 'min-h-[100dvh] w-full overflow-hidden bg-[#FAF3E8]'
+          ? 'h-[100dvh] w-full overflow-hidden bg-[#FAF3E8]'
           : 'mx-auto min-h-[100dvh] w-full max-w-[460px] bg-[#F4F7FA] shadow-[0_0_40px_rgba(24,50,78,0.12)] sm:border-x sm:border-[#D4E0EC]'
       }
     >
@@ -77,6 +78,7 @@ export function App() {
           scoreGrid={scoreGrid}
           canPlaceBlock={canPlaceBlock}
           onDismissPublishedClip={dismissPublishedClip}
+          onShowToast={showToast}
           onBackToMenu={() => navigateTo('main_menu')}
         />
       ) : activeScreen === 'end_of_run' && runState ? (

@@ -932,7 +932,11 @@ export function sleepNextDay(state: RunState): ActionResult {
 /**
  * Single pure state-transition router for every `GameAction` in `RunState`.
  */
-export function dispatchAction(state: RunState, action: GameAction): ActionResult {
+export function dispatchAction(
+  state: RunState,
+  action: GameAction,
+  metaState?: import('@game-types/index').MetaSaveState,
+): ActionResult {
   if (state.isEnded) {
     return failResult(state, 'RUN_ALREADY_ENDED', 'Kiếp chơi này đã kết thúc.');
   }
@@ -1190,7 +1194,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
     case 'SLEEP_NEXT_DAY':
       return sleepNextDay(state);
     case 'BUY_COSMETIC_ITEM':
-      return buyCatalogItem(state, action.payload.itemId);
+      return buyCatalogItem(state, action.payload.itemId, metaState);
     case 'UPDATE_CHARACTER_LOOK':
       return equipLookItem(state, action.payload);
     case 'UPDATE_ROOM_DECOR':

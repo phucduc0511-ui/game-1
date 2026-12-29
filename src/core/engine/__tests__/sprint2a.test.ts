@@ -516,7 +516,7 @@ describe('Sprint 2A Core Gameplay Engine', () => {
     expect(migrated).not.toBeNull();
     if (!migrated) return;
 
-    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.currentMonth).toBe(60); // clamped to 5-year cap
     expect(migrated.currentDay).toBe(1);
     expect(migrated.sourceLibrary).toEqual([]);

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  BALANCE,
   DEFAULT_CHARACTER_LOOK,
+  DEFAULT_GAME_CONFIG,
+  FILMING_SESSIONS,
   getRoomAtmosphere,
   getRoomConfig,
+  isQuickSnackMeal,
+  type RoomAtmosphere,
   type RoomDoorDefinition,
   type RoomPopupAction,
   type RoomSlotDefinition,
@@ -16,6 +21,16 @@ import type {
   RunState,
   TimeSlot,
 } from '@game-types/index';
+import {
+  getCharacterGlbUrlForOutfit,
+  getScene3DAsset,
+} from './assetManifest';
+import {
+  attachHeadAccessoryToGLTF,
+  createCharacterAnimationController,
+  loadNormalizedGLTF,
+  type CharacterAnimationController,
+} from './gltfLoader';
 import { findPathAStar, getWalkableTiles, tileToWorld, worldToTile } from './pathfinding';
 import {
   buildCutawayRoomShell,
@@ -36,6 +51,100 @@ import {
   type LightingRigRefs,
 } from './toonStyle';
 
+/** Smooth shortest-arc angular interpolation for buttery A* corner turning. */
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, Math.max(0, alpha));
+}
+
+/** Computes a crisp Vietnamese lock reason for a 3D popup action button (or null if unlocked). */
+function getPopupActionLockReason(
+  runState: RunState,
+  action: RoomPopupAction,
+  atmosphere: RoomAtmosphere,
+): string | null {
+  if (runState.isEnded) return 'Kiếp chơi này đã kết thúc';
+
+  const stamina = runState.creator.vitals.stamina ?? runState.creator.vitals.energy;
+  const hunger = runState.creator.vitals.hunger ?? 80;
+  const sourceCount = runState.sourceLibrary?.length ?? 0;
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
+
+  switch (action.actionType) {
+    case 'START_FILMING_BATCH': {
+      // Allow opening modal if a batch session is already in progress so the player can finish it
+      if (runState.activeFilmingBatch) return null;
+      if (sourceCount >= maxStorage) {
+        return `Ổ cứng đầy ${sourceCount}/${maxStorage} ô — hãy dựng hoặc xóa bớt Source`;
+      }
+      const cfg = FILMING_SESSIONS.find((s) => s.context === action.filmingContext);
+      if (cfg) {
+        if (stamina < cfg.startupStaminaCost) {
+          return `Thiếu Thể lực (cần ${cfg.startupStaminaCost}, hiện có ${stamina})`;
+        }
+        if (runState.creator.finances.cash < cfg.startupCost) {
+          return `Thiếu tiền khởi động (cần $${cfg.startupCost})`;
+        }
+      }
+      return null;
+    }
+    case 'START_EDIT_FROM_SOURCES':
+      if (sourceCount === 0) return 'Chưa có Source nào trong ổ cứng — hãy quay trước';
+      return null;
+    case 'EAT_MEAL': {
+      const inv = runState.creator.foodInventory ?? {};
+      const availableEntries = Object.entries(inv).filter(([, qty]) => qty > 0);
+      if (availableEntries.length === 0) {
+        return 'Tủ lạnh trống — hãy bấm Mua đồ ăn trước';
+      }
+      const hasMainMeal = availableEntries.some(([mealId]) => !isQuickSnackMeal(mealId));
+      const hasQuickSnack = availableEntries.some(([mealId]) => isQuickSnackMeal(mealId));
+      const quickSnacksUsed = runState.dailyCounters?.quickSnacksToday ?? 0;
+      const canEatMain = hasMainMeal && hunger < BALANCE.dayCycle.mainMealMaxHungerThreshold;
+      const canEatSnack =
+        hasQuickSnack && quickSnacksUsed < BALANCE.dayCycle.maxQuickSnacksPerDay;
+
+      if (!canEatMain && !canEatSnack) {
+        if (hasMainMeal && hunger >= BALANCE.dayCycle.mainMealMaxHungerThreshold) {
+          return `Đang no (Độ No ${hunger}/${BALANCE.dayCycle.mainMealMaxHungerThreshold}%) — chưa ăn bữa chính được`;
+        }
+        return `Đã dùng tối đa ${BALANCE.dayCycle.maxQuickSnacksPerDay} lần đồ ăn vặt/cà phê hôm nay`;
+      }
+      return null;
+    }
+    case 'TIDY_ROOM':
+      if (!atmosphere.canTidyClutter) return 'Phòng đã gọn hoặc bạn đã dọn phòng hôm nay';
+      return null;
+    default:
+      return null;
+  }
+}
+
+/** Checks if the Front Door Outdoor Trip is currently blocked by storage/stamina/cash. */
+function getDoorLockReason(runState: RunState, door: RoomDoorDefinition): string | null {
+  if (!door.opensOutdoorTrip) return null;
+  if (runState.isEnded) return 'Kiếp chơi này đã kết thúc';
+  if (runState.activeFilmingBatch) return null;
+
+  const sourceCount = runState.sourceLibrary?.length ?? 0;
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
+  if (sourceCount >= maxStorage) {
+    return `Ổ cứng đầy ${sourceCount}/${maxStorage} ô — hãy dựng hoặc xóa bớt Source`;
+  }
+  const cfg = FILMING_SESSIONS.find((s) => s.context === 'outdoor_trip');
+  if (cfg) {
+    const stamina = runState.creator.vitals.stamina ?? runState.creator.vitals.energy;
+    if (stamina < cfg.startupStaminaCost) {
+      return `Thiếu Thể lực đi Ngoại cảnh (cần ${cfg.startupStaminaCost}, hiện có ${stamina})`;
+    }
+    if (runState.creator.finances.cash < cfg.startupCost) {
+      return `Thiếu chi phí đi Ngoại cảnh (cần $${cfg.startupCost})`;
+    }
+  }
+  return null;
+}
+
 export interface Room3DSceneProps {
   readonly runState: RunState;
   readonly metaState?: MetaSaveState;
@@ -45,6 +154,7 @@ export interface Room3DSceneProps {
   readonly onRoomAction: (action: RoomPopupAction, sourceLabel: string) => void;
   readonly onSwitchRoom: (roomId: RoomId) => void;
   readonly onOpenOutdoorTrip: () => void;
+  readonly onBlockedAction?: (reason: string) => void;
 }
 
 interface InteractiveEntry {
@@ -173,6 +283,7 @@ export function Room3DScene({
   onRoomAction,
   onSwitchRoom,
   onOpenOutdoorTrip,
+  onBlockedAction,
 }: Room3DSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -181,10 +292,18 @@ export function Room3DScene({
   const [floatingStats, setFloatingStats] = useState<ReadonlyArray<FloatingStatItem>>([]);
   const [comicBubble, setComicBubble] = useState<ComicBubbleState | null>(null);
   const [ambientFx, setAmbientFx] = useState<AmbientFxMarker | null>(null);
-  const [charScreenPos, setCharScreenPos] = useState<{ readonly x: number; readonly y: number }>({
-    x: 50,
-    y: 45,
-  });
+  const bubbleDomRef = useRef<HTMLDivElement | null>(null);
+  const statTimeoutsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = statTimeoutsRef.current;
+    return () => {
+      for (const tid of timers) {
+        window.clearTimeout(tid);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const currentRoomId: RoomId = runState.wardrobeAndDecor?.currentRoomId ?? 'studio';
   const timeSlot: TimeSlot = runState.timeSlot ?? 'morning';
@@ -279,9 +398,11 @@ export function Room3DScene({
       ...prev.slice(-6),
       { id, text, color, x: pos.x, y: pos.y, offsetIdx },
     ]);
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      statTimeoutsRef.current.delete(tid);
       setFloatingStats((prev) => prev.filter((item) => item.id !== id));
     }, 1750);
+    statTimeoutsRef.current.add(tid);
   }, [projectWorldToContainer]);
 
   const showBubble = useCallback((emoji: string, text: string, bg: string, durationMs = 2600) => {
@@ -514,6 +635,8 @@ export function Room3DScene({
       });
     };
 
+    let isDisposed = false;
+
     for (const slot of roomConfig.slots) {
       // Hide clutter slot when room is clean or already tidied today
       if (slot.slotId === 'clutter_desk' && !atmosphere.canTidyClutter) {
@@ -556,6 +679,29 @@ export function Room3DScene({
 
       const entryId = `slot:${slot.slotId}`;
       tagInteractive(holder, entryId);
+
+      // Async upgrade to curated CC0 Kenney .glb model with Direction A matte toon shader
+      const manifestKey =
+        slot.slotId === 'wardrobe' ? 'wardrobe_mirror_unit' : (itemId ?? '');
+      const assetEntry = manifestKey ? getScene3DAsset(manifestKey) : undefined;
+      if (assetEntry?.glbUrl && slot.slotId !== 'clutter_desk') {
+        const targetSize =
+          slot.slotId === 'wardrobe'
+            ? { width: 1.15, height: 1.55, depth: 0.7 }
+            : assetEntry.targetSize;
+        const tintColor = placed?.color ?? assetEntry.defaultColor;
+        void loadNormalizedGLTF(assetEntry.glbUrl, targetSize, {
+          tintColor,
+          rotateY: assetEntry.rotateY,
+          style: { outlineMode: 'edges', tintStrength: 0.38 },
+        }).then((loaded) => {
+          if (isDisposed || !loaded) return;
+          holder.remove(built.group);
+          disposeObject3D(built.group);
+          holder.add(loaded.root);
+          tagInteractive(loaded.root, entryId);
+        });
+      }
       interactiveMap.set(entryId, {
         id: entryId,
         kind: 'slot',
@@ -686,12 +832,34 @@ export function Room3DScene({
 
     interactiveMapRef.current = interactiveMap;
 
-    // Stylized 3D Character placed at spawnTile
+    // Stylized 3D Character placed at spawnTile (instant procedural fallback + async Kenney GLTF with AnimationMixer)
     const charRig = buildStylizedCharacter(activeLook);
     const spawnPos = tileToWorld(roomConfig.spawnTile, roomConfig.gridSize);
     charRig.root.position.set(spawnPos.x, 0, spawnPos.z);
     scene.add(charRig.root);
     characterRigRef.current = charRig;
+
+    let gltfCharAnim: CharacterAnimationController | null = null;
+    const charGltfUrl = getCharacterGlbUrlForOutfit(activeLook.outfitId);
+    void loadNormalizedGLTF(
+      charGltfUrl,
+      { width: 0.72, height: 1.55, depth: 0.56 },
+      {
+        tintColor: activeLook.outfitColor,
+        style: { outlineMode: 'none', tintStrength: 0.24 },
+      },
+    ).then((loaded) => {
+      if (isDisposed || !loaded) return;
+      // Hide procedural children while preserving charRig.root transform for locomotion
+      for (const child of charRig.root.children) {
+        child.visible = false;
+      }
+      attachHeadAccessoryToGLTF(loaded.root, activeLook.accessoryId);
+      charRig.root.add(loaded.root);
+      if (loaded.animations.length > 0) {
+        gltfCharAnim = createCharacterAnimationController(loaded.root, loaded.animations);
+      }
+    });
 
     charStateRef.current = {
       tile: roomConfig.spawnTile,
@@ -831,9 +999,16 @@ export function Room3DScene({
       });
     };
 
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglFailed(true);
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     // ResizeObserver for crisp landscape/portrait mobile & desktop adaptation
     const resizeObserver = new ResizeObserver(() => {
@@ -850,7 +1025,7 @@ export function Room3DScene({
     let rafId = 0;
     let lastTime = performance.now();
     let elapsedSec = 0;
-    let hudSyncAccum = 0;
+    const headWorldVec = new THREE.Vector3();
 
     const animate = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -946,7 +1121,7 @@ export function Room3DScene({
         }
       }
 
-      // 4. Character A* Walking & >6s Idle Autonomy
+      // 4. Character A* Walking (buttery lerpAngle + constant speed) & >6s Idle Autonomy
       if (cState.waypoints.length > 0) {
         cState.idleSeconds = 0;
         const nextTile = cState.waypoints[0]!;
@@ -954,7 +1129,7 @@ export function Room3DScene({
         const dx = targetW.x - charRig.root.position.x;
         const dz = targetW.z - charRig.root.position.z;
         const dist = Math.hypot(dx, dz);
-        const speed = 3.1;
+        const speed = 3.2;
 
         if (dist < 0.06) {
           charRig.root.position.x = targetW.x;
@@ -982,7 +1157,7 @@ export function Room3DScene({
           charRig.root.position.x += (dx / dist) * step;
           charRig.root.position.z += (dz / dist) * step;
           const desiredYaw = Math.atan2(dx, dz);
-          charRig.root.rotation.y = desiredYaw;
+          charRig.root.rotation.y = lerpAngle(charRig.root.rotation.y, desiredYaw, dt * 12);
           cState.animMode = 'walk';
         }
       } else if (isWorkingNow) {
@@ -1043,16 +1218,26 @@ export function Room3DScene({
         }
       }
 
-      updateCharacterAnimation(charRig, cState.animMode, elapsedSec);
+      if (gltfCharAnim) {
+        const nextAnimState =
+          cState.animMode === 'walk'
+            ? 'walk'
+            : cState.animMode === 'work_desk' || cState.animMode === 'work_chill'
+              ? 'sit'
+              : 'idle';
+        gltfCharAnim.setState(nextAnimState);
+        gltfCharAnim.update(dt);
+      } else {
+        updateCharacterAnimation(charRig, cState.animMode, elapsedSec);
+      }
 
-      // Sync projected head coordinates for comic bubble (~15Hz to keep React ultra-light)
-      hudSyncAccum += dt;
-      if (hudSyncAccum >= 0.065) {
-        hudSyncAccum = 0;
-        const headScreen = projectWorldToContainer(
-          new THREE.Vector3(charRig.root.position.x, 1.85, charRig.root.position.z),
-        );
-        setCharScreenPos(headScreen);
+      // Directly update comic bubble DOM coordinates in rAF (ZERO React setState calls!)
+      const bubbleEl = bubbleDomRef.current;
+      if (bubbleEl) {
+        headWorldVec.set(charRig.root.position.x, 1.85, charRig.root.position.z);
+        const headScreen = projectWorldToContainer(headWorldVec);
+        bubbleEl.style.left = `${headScreen.x}px`;
+        bubbleEl.style.top = `${Math.max(46, headScreen.y - 36)}px`;
       }
 
       renderer.render(scene, camera);
@@ -1062,18 +1247,30 @@ export function Room3DScene({
     rafId = window.requestAnimationFrame(animate);
 
     return () => {
+      isDisposed = true;
       window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      gltfCharAnim?.dispose();
       disposeObject3D(scene);
       renderer.dispose();
+      renderer.domElement.remove();
       try {
         renderer.forceContextLoss();
       } catch {
         // Ignore if already lost
       }
+      cameraRef.current = null;
+      characterRigRef.current = null;
+      selectionRingRef.current = null;
+      pcScreenMatRef.current = null;
+      ringlightMatRef.current = null;
+      lampBulbMatsRef.current = [];
+      interactiveMapRef.current.clear();
     };
   }, [
     atmosphere.canTidyClutter,
@@ -1088,10 +1285,18 @@ export function Room3DScene({
     trophyKey,
   ]);
 
-  // Execute a chosen popup action: A* walk -> working object reaction + bubble -> dispatch/open modal
+  // Execute a chosen popup action: check lock -> A* walk -> working object reaction + bubble -> dispatch/open modal
   const handleSelectPopupAction = (action: RoomPopupAction) => {
     const popup = selectedPopup;
     if (!popup) return;
+
+    const lockReason = getPopupActionLockReason(runState, action, atmosphere);
+    if (lockReason) {
+      showBubble('🔒', lockReason, '#FFF1EE', 2800);
+      onBlockedAction?.(lockReason);
+      return;
+    }
+
     const entry = interactiveMapRef.current.get(popup.entryId);
     setSelectedPopup(null);
     if (selectionRingRef.current) selectionRingRef.current.visible = false;
@@ -1157,6 +1362,13 @@ export function Room3DScene({
 
   // Execute Door walk (switch interior room OR Front Door -> Outdoor Trip)
   const handleSelectDoorAction = (door: RoomDoorDefinition) => {
+    const doorLock = getDoorLockReason(runState, door);
+    if (doorLock) {
+      showBubble('🔒', doorLock, '#FFF1EE', 2800);
+      onBlockedAction?.(doorLock);
+      return;
+    }
+
     const popup = selectedPopup;
     const entry = popup ? interactiveMapRef.current.get(popup.entryId) : undefined;
     setSelectedPopup(null);
@@ -1210,6 +1422,18 @@ export function Room3DScene({
   const nowMs = performance.now();
   const activeBubble = comicBubble && comicBubble.expiresAt > nowMs ? comicBubble : null;
   const activeAmbientFx = ambientFx && ambientFx.expiresAt > nowMs ? ambientFx : null;
+  const initialBubblePos = characterRigRef.current
+    ? projectWorldToContainer(
+        new THREE.Vector3(
+          characterRigRef.current.root.position.x,
+          1.85,
+          characterRigRef.current.root.position.z,
+        ),
+      )
+    : { x: 240, y: 140 };
+  const selectedDoorLockReason = selectedPopup?.door
+    ? getDoorLockReason(runState, selectedPopup.door)
+    : null;
 
   return (
     <div className="relative h-full w-full overflow-hidden select-none bg-[#FAF3E8]">
@@ -1244,13 +1468,14 @@ export function Room3DScene({
         </div>
       )}
 
-      {/* Comic Expression Bubble above Character's Head */}
+      {/* Comic Expression Bubble above Character's Head (positioned directly in rAF via bubbleDomRef) */}
       {activeBubble && (
         <div
+          ref={bubbleDomRef}
           className="animate-bubble-pop pointer-events-none absolute z-10 -translate-x-1/2"
           style={{
-            left: charScreenPos.x,
-            top: Math.max(46, charScreenPos.y - 36),
+            left: initialBubblePos.x,
+            top: Math.max(46, initialBubblePos.y - 36),
           }}
         >
           <div
@@ -1281,7 +1506,7 @@ export function Room3DScene({
       {/* Contextual Pop-up Action Menu Right Beside Selected 3D Furniture / Door */}
       {selectedPopup && (
         <div
-          className="animate-bubble-pop absolute z-30 w-[215px] -translate-x-1/2 -translate-y-1/2"
+          className="animate-bubble-pop absolute z-30 w-[235px] -translate-x-1/2 -translate-y-1/2"
           style={{ left: selectedPopup.screenX, top: selectedPopup.screenY }}
         >
           <div className="rounded-2xl border-2 border-[#2E1E16] bg-[#FFFFFF] p-2.5 shadow-lg">
@@ -1302,37 +1527,67 @@ export function Room3DScene({
             </div>
 
             <div className="space-y-1.5">
-              {selectedPopup.slot?.actions.map((act) => (
-                <button
-                  key={act.id}
-                  type="button"
-                  id={`popup-3d-act-${act.id}`}
-                  onClick={() => handleSelectPopupAction(act)}
-                  className={`w-full rounded-xl px-2.5 py-1.5 text-left text-[11px] font-extrabold transition ${
-                    act.actionType === 'START_FILMING_BATCH' ||
-                    act.actionType === 'SLEEP_NEXT_DAY'
-                      ? 'sims-btn-green'
-                      : act.actionType === 'TIDY_ROOM'
-                        ? 'sims-btn-warm'
-                        : 'sims-btn-blue'
-                  }`}
-                >
-                  {act.label}
-                </button>
-              ))}
+              {selectedPopup.slot?.actions.map((act) => {
+                const lockReason = getPopupActionLockReason(runState, act, atmosphere);
+                const isLocked = Boolean(lockReason);
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    id={`popup-3d-act-${act.id}`}
+                    aria-disabled={isLocked}
+                    onClick={() => handleSelectPopupAction(act)}
+                    className={`w-full rounded-xl px-2.5 py-1.5 text-left text-[11px] font-extrabold transition ${
+                      isLocked
+                        ? 'border border-[#E5C5BC] bg-[#FDF1ED] text-[#8F3E28] opacity-90 hover:bg-[#FCE6DF]'
+                        : act.actionType === 'START_FILMING_BATCH' ||
+                            act.actionType === 'SLEEP_NEXT_DAY'
+                          ? 'sims-btn-green'
+                          : act.actionType === 'TIDY_ROOM'
+                            ? 'sims-btn-warm'
+                            : 'sims-btn-blue'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>{act.label}</span>
+                      {isLocked && <span className="shrink-0 text-[10px]">🔒</span>}
+                    </div>
+                    {lockReason && (
+                      <p className="mt-0.5 text-[9.5px] font-bold leading-snug text-[#B03A1E]">
+                        {lockReason}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
 
               {selectedPopup.door && (
                 <button
                   type="button"
                   id={`popup-3d-door-${selectedPopup.door.doorId}`}
+                  aria-disabled={Boolean(selectedDoorLockReason)}
                   onClick={() => handleSelectDoorAction(selectedPopup.door!)}
-                  className={`w-full rounded-xl px-2.5 py-2 text-left text-[11px] font-extrabold ${
-                    selectedPopup.door.opensOutdoorTrip ? 'sims-btn-green' : 'sims-btn-blue'
+                  className={`w-full rounded-xl px-2.5 py-2 text-left text-[11px] font-extrabold transition ${
+                    selectedDoorLockReason
+                      ? 'border border-[#E5C5BC] bg-[#FDF1ED] text-[#8F3E28] opacity-90 hover:bg-[#FCE6DF]'
+                      : selectedPopup.door.opensOutdoorTrip
+                        ? 'sims-btn-green'
+                        : 'sims-btn-blue'
                   }`}
                 >
-                  {selectedPopup.door.opensOutdoorTrip
-                    ? '🌄 Mở màn Đi Quay Ngoại Cảnh ▶'
-                    : `🚪 ${selectedPopup.door.label} ▶`}
+                  <div className="flex items-center justify-between gap-1">
+                    <span>
+                      {selectedPopup.door.opensOutdoorTrip
+                        ? '🌄 Mở màn Đi Quay Ngoại Cảnh ▶'
+                        : `🚪 ${selectedPopup.door.label} ▶`}
+                    </span>
+                    {selectedDoorLockReason && <span className="shrink-0 text-[10px]">🔒</span>}
+                  </div>
+                  {selectedDoorLockReason && (
+                    <p className="mt-0.5 text-[9.5px] font-bold leading-snug text-[#B03A1E]">
+                      {selectedDoorLockReason}
+                    </p>
+                  )}
                 </button>
               )}
             </div>

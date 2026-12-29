@@ -30,104 +30,107 @@ export interface Scene3DAssetEntry {
   readonly id: string;
   readonly label: string;
   readonly kind: 'character_part' | 'furniture' | 'decor';
-  /** Procedural Three.js primitive builder preset used when no external GLB is loaded */
+  /** Procedural Three.js primitive builder preset used as instant placeholder / fallback */
   readonly fallbackPreset: ProceduralFallbackPreset;
-  /** Optional external GLB path resolved via import.meta.env.BASE_URL (ready for drop-in 3D models) */
+  /** External CC0 GLB/GLTF path resolved via import.meta.env.BASE_URL (Vercel + GitHub Pages safe) */
   readonly glbUrl?: string;
   readonly defaultColor: string;
   readonly targetSize: TargetSlotSize;
   readonly roomHint?: RoomId;
+  /** Optional Y rotation in radians to orient Kenney models toward room interior */
+  readonly rotateY?: number;
 }
 
-const MODEL_BASE = `${import.meta.env.BASE_URL}assets/models`;
+const MODEL_BASE = `${import.meta.env.BASE_URL}models`;
 
 /**
- * Unified 3D asset registry for Sprint 2B (Direction A: Warm Stylized Low-Poly 3D).
- * Every entry works out-of-the-box via procedural Three.js geometry and exposes a `.glb` slot
- * resolved with `import.meta.env.BASE_URL` for Vercel + GitHub Pages compatibility.
+ * Curated CC0 Kenney Mini Characters mapping by outfit/style ID.
+ * All 4 files exist in `public/models/character/`.
+ */
+export const CHARACTER_GLTF_BY_OUTFIT: Readonly<Record<string, string>> = {
+  outfit_hoodie_casual: `${MODEL_BASE}/character/character-male-a.gltf`,
+  outfit_tee_home: `${MODEL_BASE}/character/character-female-a.gltf`,
+  outfit_streetwear: `${MODEL_BASE}/character/character-male-c.gltf`,
+  outfit_chef_apron: `${MODEL_BASE}/character/character-female-a.gltf`,
+  outfit_blazer_pro: `${MODEL_BASE}/character/character-female-c.gltf`,
+  outfit_legacy_jacket: `${MODEL_BASE}/character/character-male-c.gltf`,
+};
+
+export function getCharacterGlbUrlForOutfit(outfitId: string): string {
+  return (
+    CHARACTER_GLTF_BY_OUTFIT[outfitId] ?? `${MODEL_BASE}/character/character-male-a.gltf`
+  );
+}
+
+/**
+ * Unified 3D asset registry for Sprint 2B (Direction A: Warm Stylized Matte Comic 3D).
+ * Maps every catalog item ID to our curated CC0 Kenney `.glb`/`.gltf` files in `public/models/`
+ * with instant procedural Three.js fallback if loading is pending or offline.
  */
 export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>> = {
-  // --- Character Parts ---
+  // --- Character Base & Outfits ---
   character_creator_base: {
     id: 'character_creator_base',
     label: 'Nhân vật Creator 3D',
     kind: 'character_part',
     fallbackPreset: 'character_base',
-    glbUrl: `${MODEL_BASE}/character/creator-base.glb`,
+    glbUrl: `${MODEL_BASE}/character/character-male-a.gltf`,
     defaultColor: '#F3C9A5',
-    targetSize: { width: 0.7, height: 1.65, depth: 0.5 },
-  },
-  hair_short_neat: {
-    id: 'hair_short_neat',
-    label: 'Tóc ngắn gọn gàng',
-    kind: 'character_part',
-    fallbackPreset: 'hair_short',
-    glbUrl: `${MODEL_BASE}/character/hair-short.glb`,
-    defaultColor: '#2B2420',
-    targetSize: { width: 0.42, height: 0.28, depth: 0.44 },
-  },
-  hair_long_wave: {
-    id: 'hair_long_wave',
-    label: 'Tóc dài uốn sóng',
-    kind: 'character_part',
-    fallbackPreset: 'hair_long',
-    glbUrl: `${MODEL_BASE}/character/hair-long.glb`,
-    defaultColor: '#4A2C22',
-    targetSize: { width: 0.48, height: 0.56, depth: 0.48 },
-  },
-  hair_spiky_gamer: {
-    id: 'hair_spiky_gamer',
-    label: 'Tóc vuốt dựng cá tính',
-    kind: 'character_part',
-    fallbackPreset: 'hair_spiky',
-    glbUrl: `${MODEL_BASE}/character/hair-spiky.glb`,
-    defaultColor: '#1E293B',
-    targetSize: { width: 0.46, height: 0.36, depth: 0.46 },
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
   },
   outfit_hoodie_casual: {
     id: 'outfit_hoodie_casual',
     label: 'Áo Hoodie Năng Động',
     kind: 'character_part',
     fallbackPreset: 'outfit_hoodie',
-    glbUrl: `${MODEL_BASE}/character/outfit-hoodie.glb`,
+    glbUrl: `${MODEL_BASE}/character/character-male-a.gltf`,
     defaultColor: '#2E7CC8',
-    targetSize: { width: 0.62, height: 0.72, depth: 0.38 },
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
+  },
+  outfit_tee_home: {
+    id: 'outfit_tee_home',
+    label: 'Áo Thun Ở Nhà Thoải Mái',
+    kind: 'character_part',
+    fallbackPreset: 'outfit_hoodie',
+    glbUrl: `${MODEL_BASE}/character/character-female-a.gltf`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
   },
   outfit_streetwear: {
     id: 'outfit_streetwear',
     label: 'Áo Khoác Streetwear',
     kind: 'character_part',
     fallbackPreset: 'outfit_street',
-    glbUrl: `${MODEL_BASE}/character/outfit-street.glb`,
+    glbUrl: `${MODEL_BASE}/character/character-male-c.gltf`,
     defaultColor: '#C95B3C',
-    targetSize: { width: 0.66, height: 0.76, depth: 0.42 },
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
+  },
+  outfit_chef_apron: {
+    id: 'outfit_chef_apron',
+    label: 'Tạp Dề Đầu Bếp Mukbang',
+    kind: 'character_part',
+    fallbackPreset: 'outfit_hoodie',
+    glbUrl: `${MODEL_BASE}/character/character-female-a.gltf`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
   },
   outfit_blazer_pro: {
     id: 'outfit_blazer_pro',
     label: 'Blazer Reviewer Chuyên Nghiệp',
     kind: 'character_part',
     fallbackPreset: 'outfit_blazer',
-    glbUrl: `${MODEL_BASE}/character/outfit-blazer.glb`,
-    defaultColor: '#2F5D73',
-    targetSize: { width: 0.64, height: 0.78, depth: 0.4 },
+    glbUrl: `${MODEL_BASE}/character/character-female-c.gltf`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
   },
-  acc_glasses_round: {
-    id: 'acc_glasses_round',
-    label: 'Kính Tròn Tri Thức',
+  outfit_legacy_jacket: {
+    id: 'outfit_legacy_jacket',
+    label: 'Áo Khoác Di Sản Creator',
     kind: 'character_part',
-    fallbackPreset: 'accessory_glasses',
-    glbUrl: `${MODEL_BASE}/character/acc-glasses.glb`,
-    defaultColor: '#334155',
-    targetSize: { width: 0.34, height: 0.1, depth: 0.14 },
-  },
-  acc_headset_streamer: {
-    id: 'acc_headset_streamer',
-    label: 'Tai Nghe Streamer LED',
-    kind: 'character_part',
-    fallbackPreset: 'accessory_headset',
-    glbUrl: `${MODEL_BASE}/character/acc-headset.glb`,
-    defaultColor: '#46B94E',
-    targetSize: { width: 0.46, height: 0.34, depth: 0.24 },
+    fallbackPreset: 'outfit_street',
+    glbUrl: `${MODEL_BASE}/character/character-male-c.gltf`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 0.72, height: 1.55, depth: 0.56 },
   },
 
   // --- Room 1: Studio ---
@@ -136,9 +139,29 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Bàn PC Quay Dựng',
     kind: 'furniture',
     fallbackPreset: 'desk_pc',
-    glbUrl: `${MODEL_BASE}/furniture/desk-pc.glb`,
-    defaultColor: '#C69363',
-    targetSize: { width: 1.8, height: 1.35, depth: 0.9 },
+    glbUrl: `${MODEL_BASE}/furniture/desk.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.55, height: 1.15, depth: 0.9 },
+    roomHint: 'studio',
+  },
+  furn_desk_dual_monitor: {
+    id: 'furn_desk_dual_monitor',
+    label: 'Bàn PC 2 Màn Hình',
+    kind: 'furniture',
+    fallbackPreset: 'desk_pc',
+    glbUrl: `${MODEL_BASE}/furniture/deskCorner.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 1.7, height: 1.2, depth: 1.1 },
+    roomHint: 'studio',
+  },
+  furn_desk_pro_battlestation: {
+    id: 'furn_desk_pro_battlestation',
+    label: 'Bàn Dựng Studio Pro',
+    kind: 'furniture',
+    fallbackPreset: 'desk_pc',
+    glbUrl: `${MODEL_BASE}/furniture/deskCorner.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 1.75, height: 1.25, depth: 1.15 },
     roomHint: 'studio',
   },
   furn_tripod_basic: {
@@ -146,19 +169,59 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Chân Máy & Đèn Ring',
     kind: 'furniture',
     fallbackPreset: 'tripod_ringlight',
-    glbUrl: `${MODEL_BASE}/furniture/tripod-ringlight.glb`,
-    defaultColor: '#334155',
-    targetSize: { width: 0.7, height: 1.7, depth: 0.7 },
+    glbUrl: `${MODEL_BASE}/furniture/lampRoundFloor.glb`,
+    defaultColor: '#3F5164',
+    targetSize: { width: 0.65, height: 1.6, depth: 0.65 },
+    roomHint: 'studio',
+  },
+  furn_tripod_softbox: {
+    id: 'furn_tripod_softbox',
+    label: 'Đèn Softbox Studio',
+    kind: 'furniture',
+    fallbackPreset: 'tripod_ringlight',
+    glbUrl: `${MODEL_BASE}/furniture/lampSquareFloor.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 0.72, height: 1.65, depth: 0.72 },
+    roomHint: 'studio',
+  },
+  furn_tripod_cinema: {
+    id: 'furn_tripod_cinema',
+    label: 'Giàn Đèn Cinema Pro',
+    kind: 'furniture',
+    fallbackPreset: 'tripod_ringlight',
+    glbUrl: `${MODEL_BASE}/furniture/lampSquareFloor.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 0.78, height: 1.75, depth: 0.78 },
     roomHint: 'studio',
   },
   decor_neon_studio: {
     id: 'decor_neon_studio',
-    label: 'Đèn Neon "ON AIR"',
+    label: 'Kệ Đèn & Màn Hình Studio',
     kind: 'decor',
     fallbackPreset: 'neon_sign',
-    glbUrl: `${MODEL_BASE}/decor/neon-onair.glb`,
-    defaultColor: '#FF6B4A',
-    targetSize: { width: 0.9, height: 0.35, depth: 0.12 },
+    glbUrl: `${MODEL_BASE}/furniture/televisionModern.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 1.05, height: 0.85, depth: 0.45 },
+    roomHint: 'studio',
+  },
+  decor_acoustic_panels: {
+    id: 'decor_acoustic_panels',
+    label: 'Kệ Cách Âm & Sách Studio',
+    kind: 'decor',
+    fallbackPreset: 'bookshelf',
+    glbUrl: `${MODEL_BASE}/furniture/bookcaseOpen.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 1.05, height: 1.55, depth: 0.45 },
+    roomHint: 'studio',
+  },
+  decor_led_hex_wall: {
+    id: 'decor_led_hex_wall',
+    label: 'Kệ Trưng Bày Studio',
+    kind: 'decor',
+    fallbackPreset: 'bookshelf',
+    glbUrl: `${MODEL_BASE}/furniture/bookcaseOpen.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.1, height: 1.6, depth: 0.45 },
     roomHint: 'studio',
   },
 
@@ -168,9 +231,29 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Sofa Phòng Khách',
     kind: 'furniture',
     fallbackPreset: 'sofa_cozy',
-    glbUrl: `${MODEL_BASE}/furniture/sofa-cozy.glb`,
-    defaultColor: '#4E86A8',
-    targetSize: { width: 2.0, height: 0.95, depth: 0.95 },
+    glbUrl: `${MODEL_BASE}/furniture/loungeSofa.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 1.8, height: 0.9, depth: 0.95 },
+    roomHint: 'living',
+  },
+  furn_sofa_lshape: {
+    id: 'furn_sofa_lshape',
+    label: 'Sofa Góc Thư Giãn',
+    kind: 'furniture',
+    fallbackPreset: 'sofa_cozy',
+    glbUrl: `${MODEL_BASE}/furniture/loungeDesignSofa.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 1.9, height: 0.92, depth: 1.0 },
+    roomHint: 'living',
+  },
+  furn_sofa_podcast_lounge: {
+    id: 'furn_sofa_podcast_lounge',
+    label: 'Sofa Podcast Cao Cấp',
+    kind: 'furniture',
+    fallbackPreset: 'sofa_cozy',
+    glbUrl: `${MODEL_BASE}/furniture/loungeDesignSofa.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.95, height: 0.95, depth: 1.0 },
     roomHint: 'living',
   },
   furn_bed_cozy: {
@@ -178,9 +261,29 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Giường Nghỉ Ngơi',
     kind: 'furniture',
     fallbackPreset: 'bed_frame',
-    glbUrl: `${MODEL_BASE}/furniture/bed-cozy.glb`,
-    defaultColor: '#E5D3B3',
-    targetSize: { width: 1.4, height: 0.75, depth: 2.0 },
+    glbUrl: `${MODEL_BASE}/furniture/bedSingle.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.25, height: 0.78, depth: 1.85 },
+    roomHint: 'living',
+  },
+  furn_bed_loft_premium: {
+    id: 'furn_bed_loft_premium',
+    label: 'Giường Đôi Cao Cấp',
+    kind: 'furniture',
+    fallbackPreset: 'bed_frame',
+    glbUrl: `${MODEL_BASE}/furniture/bedDouble.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 1.65, height: 0.85, depth: 1.9 },
+    roomHint: 'living',
+  },
+  wardrobe_mirror_unit: {
+    id: 'wardrobe_mirror_unit',
+    label: 'Tủ Đồ 360°',
+    kind: 'decor',
+    fallbackPreset: 'bookshelf',
+    glbUrl: `${MODEL_BASE}/furniture/cabinetBedDrawer.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 0.95, height: 1.25, depth: 0.65 },
     roomHint: 'living',
   },
   decor_plant_monstera: {
@@ -188,9 +291,9 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Chậu Cây Monstera',
     kind: 'decor',
     fallbackPreset: 'plant_pot',
-    glbUrl: `${MODEL_BASE}/decor/plant-monstera.glb`,
+    glbUrl: `${MODEL_BASE}/furniture/pottedPlant.glb`,
     defaultColor: '#46B94E',
-    targetSize: { width: 0.55, height: 1.1, depth: 0.55 },
+    targetSize: { width: 0.65, height: 1.15, depth: 0.65 },
     roomHint: 'living',
   },
   decor_bookshelf_wood: {
@@ -198,9 +301,19 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Kệ Sách & Nút Bạc',
     kind: 'decor',
     fallbackPreset: 'bookshelf',
-    glbUrl: `${MODEL_BASE}/decor/bookshelf.glb`,
-    defaultColor: '#B57F50',
-    targetSize: { width: 1.1, height: 1.75, depth: 0.42 },
+    glbUrl: `${MODEL_BASE}/furniture/bookcaseOpen.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.05, height: 1.6, depth: 0.45 },
+    roomHint: 'living',
+  },
+  decor_trophy_case: {
+    id: 'decor_trophy_case',
+    label: 'Tủ Trưng Bày Nút Bạc / Vàng',
+    kind: 'decor',
+    fallbackPreset: 'bookshelf',
+    glbUrl: `${MODEL_BASE}/furniture/bookcaseOpen.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 1.1, height: 1.65, depth: 0.45 },
     roomHint: 'living',
   },
 
@@ -210,9 +323,29 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Bàn Bếp & Góc Mukbang',
     kind: 'furniture',
     fallbackPreset: 'kitchen_counter',
-    glbUrl: `${MODEL_BASE}/furniture/kitchen-counter.glb`,
-    defaultColor: '#E8DFD1',
-    targetSize: { width: 2.2, height: 1.05, depth: 0.85 },
+    glbUrl: `${MODEL_BASE}/furniture/kitchenCabinet.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 1.75, height: 1.0, depth: 0.85 },
+    roomHint: 'kitchen',
+  },
+  furn_kitchen_island: {
+    id: 'furn_kitchen_island',
+    label: 'Bếp Nấu Ăn Chuyên Dụng',
+    kind: 'furniture',
+    fallbackPreset: 'kitchen_counter',
+    glbUrl: `${MODEL_BASE}/furniture/kitchenStove.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 1.75, height: 1.1, depth: 0.88 },
+    roomHint: 'kitchen',
+  },
+  furn_kitchen_chef_studio: {
+    id: 'furn_kitchen_chef_studio',
+    label: 'Bếp Studio Đầu Bếp Pro',
+    kind: 'furniture',
+    fallbackPreset: 'kitchen_counter',
+    glbUrl: `${MODEL_BASE}/furniture/kitchenStove.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 1.85, height: 1.15, depth: 0.9 },
     roomHint: 'kitchen',
   },
   furn_fridge_basic: {
@@ -220,10 +353,72 @@ export const SCENE_3D_ASSET_MANIFEST: Readonly<Record<string, Scene3DAssetEntry>
     label: 'Tủ Lạnh Chứa Đồ Ăn',
     kind: 'furniture',
     fallbackPreset: 'fridge_unit',
-    glbUrl: `${MODEL_BASE}/furniture/fridge-unit.glb`,
-    defaultColor: '#DCE8F2',
-    targetSize: { width: 0.85, height: 1.85, depth: 0.8 },
+    glbUrl: `${MODEL_BASE}/furniture/kitchenFridge.glb`,
+    defaultColor: '#E5EEF5',
+    targetSize: { width: 0.88, height: 1.75, depth: 0.82 },
     roomHint: 'kitchen',
+  },
+  furn_fridge_smart_double: {
+    id: 'furn_fridge_smart_double',
+    label: 'Tủ Lạnh Thông Minh 2 Cánh',
+    kind: 'furniture',
+    fallbackPreset: 'fridge_unit',
+    glbUrl: `${MODEL_BASE}/furniture/kitchenFridge.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 0.96, height: 1.85, depth: 0.86 },
+    roomHint: 'kitchen',
+  },
+  decor_spice_rack: {
+    id: 'decor_spice_rack',
+    label: 'Bàn Trà & Kệ Gia Vị',
+    kind: 'decor',
+    fallbackPreset: 'kitchen_counter',
+    glbUrl: `${MODEL_BASE}/furniture/tableCoffee.glb`,
+    defaultColor: '#D89B62',
+    targetSize: { width: 0.95, height: 0.72, depth: 0.65 },
+    roomHint: 'kitchen',
+  },
+  decor_coffee_bar: {
+    id: 'decor_coffee_bar',
+    label: 'Quầy Pha Cà Phê',
+    kind: 'decor',
+    fallbackPreset: 'kitchen_counter',
+    glbUrl: `${MODEL_BASE}/furniture/kitchenCoffeeMachine.glb`,
+    defaultColor: '#C95B3C',
+    targetSize: { width: 0.8, height: 0.95, depth: 0.65 },
+    roomHint: 'kitchen',
+  },
+
+  // --- Bonus studio accessories ---
+  prop_desk_chair: {
+    id: 'prop_desk_chair',
+    label: 'Ghế Xoay Studio',
+    kind: 'furniture',
+    fallbackPreset: 'desk_pc',
+    glbUrl: `${MODEL_BASE}/furniture/chairDesk.glb`,
+    defaultColor: '#2F7D95',
+    targetSize: { width: 0.65, height: 0.95, depth: 0.65 },
+    roomHint: 'studio',
+  },
+  prop_pc_screen: {
+    id: 'prop_pc_screen',
+    label: 'Màn Hình PC',
+    kind: 'decor',
+    fallbackPreset: 'desk_pc',
+    glbUrl: `${MODEL_BASE}/furniture/computerScreen.glb`,
+    defaultColor: '#3F5164',
+    targetSize: { width: 0.62, height: 0.48, depth: 0.25 },
+    roomHint: 'studio',
+  },
+  prop_laptop: {
+    id: 'prop_laptop',
+    label: 'Laptop Dựng Phim',
+    kind: 'decor',
+    fallbackPreset: 'desk_pc',
+    glbUrl: `${MODEL_BASE}/furniture/laptop.glb`,
+    defaultColor: '#3F5164',
+    targetSize: { width: 0.45, height: 0.32, depth: 0.36 },
+    roomHint: 'studio',
   },
 };
 

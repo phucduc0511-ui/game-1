@@ -267,18 +267,127 @@ export function stepSmoothSceneLighting(
   }
 }
 
+let sharedEdgeInkMaterial: THREE.LineBasicMaterial | null = null;
+
+function getSharedEdgeInkMaterial(): THREE.LineBasicMaterial {
+  if (!sharedEdgeInkMaterial) {
+    sharedEdgeInkMaterial = new THREE.LineBasicMaterial({
+      color: TOON_PALETTE.ink,
+      transparent: true,
+      opacity: 0.72,
+    });
+    sharedEdgeInkMaterial.userData = { sharedCached: true };
+  }
+  return sharedEdgeInkMaterial;
+}
+
+export interface ArtStyleAOptions {
+  /** 'edges' (lightweight comic ink lines, default for GLB furniture), 'hull', or 'none' */
+  readonly outlineMode?: 'edges' | 'hull' | 'none';
+  /** 0..1 blend ratio toward tintColor (default 0.42 so diffuse maps stay readable) */
+  readonly tintStrength?: number;
+}
+
+/**
+ * Converts any imported GLB/GLTF or procedural Object3D into Direction A Warm Stylized Matte Comic style:
+ * - Replaces glossy PBR materials with flat 3-band `MeshToonMaterial` (zero plastic sheen)
+ * - Blends warm tintColor (respecting existing diffuse textures on Kenney characters)
+ * - Wraps non-skinned meshes with crisp `#2E1E16` ink outlines
+ */
+export function applyArtStyleA(
+  rootObject: THREE.Object3D,
+  tintColor?: string,
+  options: ArtStyleAOptions = {},
+): void {
+  const outlineMode = options.outlineMode ?? 'edges';
+  const tintStrength = options.tintStrength ?? 0.42;
+  const targetTint = tintColor ? new THREE.Color(tintColor) : null;
+  const gradient = getThreeBandToonGradient();
+
+  const meshes: THREE.Mesh[] = [];
+  rootObject.traverse((child) => {
+    if (child instanceof THREE.Mesh && !child.userData?.isInkOutline) {
+      meshes.push(child);
+    }
+  });
+
+  const sharedHullMat = outlineMode === 'hull' ? createInkOutlineMaterial() : null;
+
+  for (const mesh of meshes) {
+    const isSkinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh === true;
+    const convertOne = (src: THREE.Material): THREE.MeshToonMaterial => {
+      const std = src as THREE.MeshStandardMaterial;
+      const baseColor = std.color ? std.color.clone() : new THREE.Color('#FAF3E8');
+      if (targetTint) {
+        if (std.map) {
+          // Subtle warm glaze over textured models so colormap details stay crisp
+          baseColor.lerp(targetTint, Math.min(0.28, tintStrength));
+        } else {
+          baseColor.lerp(targetTint, tintStrength);
+        }
+      }
+      const toon = new THREE.MeshToonMaterial({
+        color: baseColor,
+        map: std.map ?? null,
+        gradientMap: gradient,
+        transparent: std.transparent ?? false,
+        opacity: std.opacity ?? 1,
+        side: std.side ?? THREE.FrontSide,
+      });
+      if (std.emissive && std.emissiveIntensity && std.emissiveIntensity > 0) {
+        toon.emissive = std.emissive.clone();
+        toon.emissiveIntensity = Math.min(0.65, std.emissiveIntensity);
+      }
+      return toon;
+    };
+
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(convertOne);
+    } else if (mesh.material) {
+      mesh.material = convertOne(mesh.material);
+    }
+
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    // Add ink outline only to static meshes (SkinnedMesh outlines via EdgesGeometry would detach during bone animation)
+    if (!isSkinned && !mesh.userData?.skipOutline && mesh.geometry) {
+      if (outlineMode === 'edges') {
+        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 34);
+        const line = new THREE.LineSegments(edgesGeo, getSharedEdgeInkMaterial());
+        line.userData = { isInkOutline: true };
+        mesh.add(line);
+      } else if (outlineMode === 'hull' && sharedHullMat) {
+        addInkOutline(mesh, 1.035, sharedHullMat);
+      }
+    }
+  }
+}
+
 /** Disposes geometries & materials cleanly across a scene or group to prevent WebGL leaks. */
 export function disposeObject3D(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
 
   root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      if (obj.geometry) geometries.add(obj.geometry);
-      if (Array.isArray(obj.material)) {
-        for (const m of obj.material) materials.add(m);
-      } else if (obj.material) {
-        materials.add(obj.material);
+    if (
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.Line ||
+      obj instanceof THREE.LineSegments ||
+      obj instanceof THREE.Points ||
+      obj instanceof THREE.Sprite
+    ) {
+      const geo = (obj as THREE.Mesh).geometry;
+      if (geo && !geo.userData?.sharedCached) {
+        geometries.add(geo);
+      }
+      const mat = obj.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) {
+          if (m && !m.userData?.sharedCached) materials.add(m);
+        }
+      } else if (mat && !mat.userData?.sharedCached) {
+        materials.add(mat);
       }
     }
   });

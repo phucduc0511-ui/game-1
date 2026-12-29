@@ -661,7 +661,7 @@ describe('Sprint 2A Integration Suite (QA)', () => {
     expect(migrated).not.toBeNull();
     if (!migrated) return;
 
-    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.currentMonth).toBe(18);
     expect(migrated.currentDay).toBe(1);
     expect(migrated.rngState).toBe(987654321);

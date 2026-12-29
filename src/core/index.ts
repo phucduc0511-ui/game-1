@@ -258,12 +258,26 @@ export function migrateRunState(raw: unknown): RunState | null {
       ? clamp(Math.floor(candidate.currentDay), 1, daysPerMonth)
       : 1;
 
-  const rawSlotIdx = safeFinite(candidate.timeSlotIndex, 0);
-  const safeSlotIdx = clamp(Math.floor(rawSlotIdx), 0, 3) as TimeSlotIndex;
-  const safeTimeSlot: TimeSlot =
-    candidate.timeSlot && TIME_SLOT_ORDER.includes(candidate.timeSlot)
-      ? candidate.timeSlot
-      : TIME_SLOT_ORDER[safeSlotIdx] ?? 'morning';
+  const hasValidSlotName =
+    Boolean(candidate.timeSlot) && TIME_SLOT_ORDER.includes(candidate.timeSlot as TimeSlot);
+  const hasValidSlotIdx =
+    typeof candidate.timeSlotIndex === 'number' &&
+    Number.isFinite(candidate.timeSlotIndex) &&
+    candidate.timeSlotIndex >= 0 &&
+    candidate.timeSlotIndex <= 3;
+
+  let safeSlotIdx: TimeSlotIndex;
+  let safeTimeSlot: TimeSlot;
+  if (hasValidSlotName && !hasValidSlotIdx) {
+    safeTimeSlot = candidate.timeSlot as TimeSlot;
+    safeSlotIdx = TIME_SLOT_ORDER.indexOf(safeTimeSlot) as TimeSlotIndex;
+  } else if (hasValidSlotIdx) {
+    safeSlotIdx = clamp(Math.floor(candidate.timeSlotIndex as number), 0, 3) as TimeSlotIndex;
+    safeTimeSlot = TIME_SLOT_ORDER[safeSlotIdx] ?? 'morning';
+  } else {
+    safeSlotIdx = 0;
+    safeTimeSlot = 'morning';
+  }
 
   const safeDailyCounters: DailyCounters = {
     sideGigsToday: Math.max(0, Math.floor(safeFinite(candidate.dailyCounters?.sideGigsToday, 0))),
@@ -336,7 +350,7 @@ export function migrateRunState(raw: unknown): RunState | null {
 
   return {
     ...(candidate as RunState),
-    schemaVersion: candidate.schemaVersion === 3 ? 3 : 2,
+    schemaVersion: 3,
     currentMonth: safeMonth,
     currentDay,
     timeSlot: safeTimeSlot,

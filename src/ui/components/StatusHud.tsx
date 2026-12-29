@@ -79,7 +79,7 @@ export function TopLeftClockTimelineHud({
   const isNight = timeSlot === 'night';
 
   return (
-    <div className="pointer-events-auto flex max-w-[332px] flex-col gap-1.5 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-2 shadow-md backdrop-blur-md">
+    <div className="pointer-events-auto flex w-full max-w-[300px] lg:max-w-[332px] flex-col gap-1.5 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-1.5 lg:p-2 shadow-md backdrop-blur-md">
       {/* Row 1: Sun/Moon Arc Clock + Date + Cash + Quick Food */}
       <div className="flex items-center gap-2">
         {/* Visual Sun/Moon Arc SVG */}
@@ -435,7 +435,7 @@ export function BottomAvatarVitalsCluster({
   const portraitSrc = runState.wardrobeAndDecor?.avatarDataUrl ?? AVATAR_BY_MOOD[moodInfo.mood];
 
   return (
-    <div className="pointer-events-auto flex w-full max-w-[308px] items-center justify-between gap-2 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-2 shadow-md backdrop-blur-md">
+    <div className="pointer-events-auto flex w-full max-w-[276px] lg:max-w-[308px] items-center justify-between gap-1.5 lg:gap-2 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-1.5 lg:p-2 shadow-md backdrop-blur-md">
       {/* Sims 4 Character Portrait */}
       <button
         type="button"

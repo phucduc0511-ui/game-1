@@ -15,7 +15,17 @@ import type {
   MetaUpgradeId,
   RunState,
 } from '@game-types/index';
-import { captureCharacterAvatarSnapshot } from './avatarSnapshot';
+import { getCharacterGlbUrlForOutfit } from './assetManifest';
+import {
+  captureCharacterAvatarSnapshot,
+  captureCharacterAvatarSnapshotAsync,
+} from './avatarSnapshot';
+import {
+  attachHeadAccessoryToGLTF,
+  createCharacterAnimationController,
+  loadNormalizedGLTF,
+  type CharacterAnimationController,
+} from './gltfLoader';
 import {
   buildStylizedCharacter,
   updateCharacterAnimation,
@@ -149,6 +159,7 @@ export function WardrobeModal({
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRigRef = useRef<CharacterRig | null>(null);
+  const gltfAnimRef = useRef<CharacterAnimationController | null>(null);
   const yawRef = useRef<number>(0.22);
   const targetYawRef = useRef<number>(0.22);
   const zoomRef = useRef<boolean>(isFaceZoom);
@@ -291,10 +302,16 @@ export function WardrobeModal({
       }
     };
 
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglError(true);
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     const resizeObserver = new ResizeObserver(() => {
       const w = Math.max(container.clientWidth, 200);
@@ -327,7 +344,11 @@ export function WardrobeModal({
       yawRef.current += (targetYawRef.current - yawRef.current) * Math.min(1, dt * 10);
       if (charRigRef.current) {
         charRigRef.current.root.rotation.y = yawRef.current;
-        updateCharacterAnimation(charRigRef.current, 'idle', elapsed);
+        if (gltfAnimRef.current) {
+          gltfAnimRef.current.update(dt);
+        } else {
+          updateCharacterAnimation(charRigRef.current, 'idle', elapsed);
+        }
       }
 
       // Smoothly transition between Full Body and Close-Up Face camera
@@ -357,8 +378,12 @@ export function WardrobeModal({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      gltfAnimRef.current?.dispose();
+      gltfAnimRef.current = null;
       disposeObject3D(scene);
       renderer.dispose();
+      renderer.domElement.remove();
       try {
         renderer.forceContextLoss();
       } catch {
@@ -371,11 +396,17 @@ export function WardrobeModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Hot-swap character rig whenever draftLook updates (strictly disposing the previous rig!)
+  // Hot-swap character rig whenever draftLook updates (procedural fallback + async Kenney GLTF with AnimationMixer)
   const draftLookKey = JSON.stringify(draftLook);
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    let cancelled = false;
+
+    if (gltfAnimRef.current) {
+      gltfAnimRef.current.dispose();
+      gltfAnimRef.current = null;
+    }
 
     if (charRigRef.current) {
       scene.remove(charRigRef.current.root);
@@ -388,6 +419,32 @@ export function WardrobeModal({
     nextRig.root.rotation.y = yawRef.current;
     scene.add(nextRig.root);
     charRigRef.current = nextRig;
+
+    const gltfUrl = getCharacterGlbUrlForOutfit(draftLook.outfitId);
+    void loadNormalizedGLTF(
+      gltfUrl,
+      { width: 0.72, height: 1.55, depth: 0.56 },
+      {
+        tintColor: draftLook.outfitColor,
+        style: { outlineMode: 'none', tintStrength: 0.24 },
+      },
+    ).then((loaded) => {
+      if (cancelled || !loaded || charRigRef.current !== nextRig) return;
+      for (const child of nextRig.root.children) {
+        child.visible = false;
+      }
+      attachHeadAccessoryToGLTF(loaded.root, draftLook.accessoryId);
+      nextRig.root.add(loaded.root);
+      if (loaded.animations.length > 0) {
+        const ctrl = createCharacterAnimationController(loaded.root, loaded.animations);
+        ctrl.setState('idle');
+        gltfAnimRef.current = ctrl;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftLookKey]);
 
@@ -464,7 +521,7 @@ export function WardrobeModal({
     }));
   };
 
-  const handleSaveAndCaptureAvatar = () => {
+  const handleSaveAndCaptureAvatar = async () => {
     // Only commit owned items (fallback to savedLook if user left an unowned try-on preview active)
     const finalLook: CharacterLook = {
       skinColor: draftLook.skinColor,
@@ -487,7 +544,9 @@ export function WardrobeModal({
     });
 
     if (!updateRes || updateRes.ok) {
-      const snapshot = captureCharacterAvatarSnapshot(finalLook, 160);
+      const snapshot =
+        (await captureCharacterAvatarSnapshotAsync(finalLook, 160)) ??
+        captureCharacterAvatarSnapshot(finalLook, 160);
       if (snapshot) {
         onDispatch(
           {

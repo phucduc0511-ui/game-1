@@ -336,7 +336,11 @@ export interface GameEngineApi {
   readonly createInitialMetaState: () => MetaSaveState;
   readonly getUnlockedNiches: (metaState: MetaSaveState) => ReadonlyArray<NicheId>;
   readonly createNewRun: (metaState: MetaSaveState, options: NewRunOptions) => RunState;
-  readonly dispatchAction: (state: RunState, action: GameAction) => ActionResult;
+  readonly dispatchAction: (
+    state: RunState,
+    action: GameAction,
+    metaState?: MetaSaveState,
+  ) => ActionResult;
   readonly commitRunToMeta: (metaState: MetaSaveState, endedRun: RunState) => MetaSaveState;
   readonly purchaseMetaUpgrade: (
     metaState: MetaSaveState,

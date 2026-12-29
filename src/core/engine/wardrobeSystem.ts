@@ -13,6 +13,7 @@ import {
   createDefaultWardrobeAndDecorState,
   findCatalogItem,
 } from '../data/cosmetics';
+import { ROOM_CONFIGS } from '../roomConfig';
 import {
   appendLog,
   failResult,
@@ -69,19 +70,9 @@ export function isLegacyRequirementMet(
       return state.unlockedNiches.includes('lifestyle');
     case 'unlock_education':
       return state.unlockedNiches.includes('education');
-    case 'starter_gear':
-      return state.runNumber >= 2 && (state.creator.equipment.camera >= 1 || state.creator.equipment.computer >= 1);
-    case 'innate_editing':
-      return state.runNumber >= 2;
-    case 'innate_charisma':
-      return state.runNumber >= 2;
-    case 'innate_seo':
-      return state.runNumber >= 2;
-    case 'starting_cash':
-    case 'stress_resistance':
-    case 'fast_learner':
-    case 'debt_cushion':
-      return state.runNumber >= 2;
+    default:
+      // Without explicit MetaSaveState, do not grant starter-tier legacy unlocks based only on runNumber
+      return false;
   }
 }
 
@@ -246,22 +237,24 @@ export function equipRoomItem(
 
   if (payload.placement) {
     const { slotId, itemId, color } = payload.placement;
-    if (!slotId.trim()) {
-      return failResult(state, 'INVALID_PAYLOAD', 'Ô cắm nội thất không hợp lệ.');
+    const roomCfg = ROOM_CONFIGS[payload.roomId];
+    const slotDef = roomCfg.slots.find((s) => s.slotId === slotId);
+    if (!slotDef) {
+      return failResult(
+        state,
+        'INVALID_PAYLOAD',
+        `Ô cắm "${slotId}" không tồn tại trong ${roomCfg.name}.`,
+      );
     }
     const item = findCatalogItem(itemId);
     if (!item) {
       return failResult(state, 'INVALID_PAYLOAD', `Nội thất "${itemId}" không tồn tại.`);
     }
-    if (
-      item.category !== 'furniture' &&
-      item.category !== 'decor' &&
-      item.category !== 'lighting_prop'
-    ) {
+    if (!slotDef.allowedCategories.includes(item.category)) {
       return failResult(
         state,
         'INVALID_PAYLOAD',
-        `"${item.name}" không phải đồ nội thất / trang trí phòng.`,
+        `"${item.name}" không phù hợp với ô "${slotDef.label}".`,
       );
     }
     if (!wardrobe.ownedIds.includes(item.id)) {

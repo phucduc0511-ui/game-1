@@ -85,6 +85,7 @@ export interface UseGameEngineReturn {
   readonly buyMetaUpgrade: (upgradeId: MetaUpgradeId) => MetaPurchaseResult;
   readonly finishEndedRunToShop: () => void;
   readonly dismissPublishedClip: () => void;
+  readonly showToast: (kind: 'info' | 'error', text: string) => void;
   readonly dismissToast: () => void;
 }
 
@@ -174,7 +175,7 @@ export function useGameEngine(): UseGameEngineReturn {
     ): ActionResult | null => {
       const current = runStateRef.current;
       if (!current) return null;
-      const result = gameEngine.dispatchAction(current, action);
+      const result = gameEngine.dispatchAction(current, action, metaState);
 
       if (result.ok) {
         runStateRef.current = result.state;
@@ -188,7 +189,7 @@ export function useGameEngine(): UseGameEngineReturn {
       }
       return result;
     },
-    [handleTurnReport],
+    [handleTurnReport, metaState],
   );
 
   const buyCosmeticItem = useCallback(
@@ -254,6 +255,10 @@ export function useGameEngine(): UseGameEngineReturn {
     setLatestPublishedClip(null);
   }, []);
 
+  const showToast = useCallback((kind: 'info' | 'error', text: string) => {
+    setToastMessage({ kind, text });
+  }, []);
+
   const dismissToast = useCallback(() => {
     setToastMessage(null);
   }, []);
@@ -277,6 +282,7 @@ export function useGameEngine(): UseGameEngineReturn {
     buyMetaUpgrade,
     finishEndedRunToShop,
     dismissPublishedClip,
+    showToast,
     dismissToast,
   };
 }
