@@ -57,11 +57,11 @@ function isOrthogonallyConnected(shape: ReadonlyArray<{ row: number; col: number
 }
 
 describe('Sprint 2A Core Gameplay Engine', () => {
-  it('configures 5-year (60m x 28d) horizon, 12-slot storage, and ~35% lower monetization gates', () => {
+  it('configures 5-year (60m x 28d) horizon, 16-slot storage, and ~35% lower monetization gates', () => {
     expect(DEFAULT_GAME_CONFIG.maxYears).toBe(5);
     expect(DEFAULT_GAME_CONFIG.maxCareerMonths).toBe(60);
     expect(DEFAULT_GAME_CONFIG.daysPerMonth).toBe(28);
-    expect(DEFAULT_GAME_CONFIG.maxSourceStorage).toBe(12);
+    expect(DEFAULT_GAME_CONFIG.maxSourceStorage).toBe(16);
 
     const yt = PLATFORMS.find((p) => p.id === 'youtube')!;
     const tt = PLATFORMS.find((p) => p.id === 'tiktok')!;
@@ -90,7 +90,7 @@ describe('Sprint 2A Core Gameplay Engine', () => {
       startingTalent: 'comedy',
       seed: 101,
     });
-    expect(run.schemaVersion).toBe(2);
+    expect(run.schemaVersion).toBe(3);
     expect(run.currentDay).toBe(1);
     expect(run.creator.vitals.stamina).toBe(run.creator.vitals.energy);
     expect(run.creator.vitals.hunger).toBe(80);
@@ -289,10 +289,10 @@ describe('Sprint 2A Core Gameplay Engine', () => {
     if (!finished.ok) return;
     expect(finished.state.sourceLibrary).toHaveLength(0);
 
-    // 7. Storage cap 12 returns SOURCE_STORAGE_FULL and DELETE_SOURCE frees space
+    // 7. Storage cap 16 returns SOURCE_STORAGE_FULL and DELETE_SOURCE frees space
     const fullLibState: RunState = {
       ...richRun,
-      sourceLibrary: Array.from({ length: 12 }, (_, idx) => ({
+      sourceLibrary: Array.from({ length: 16 }, (_, idx) => ({
         id: `s-${idx}`,
         context: 'pc_desk',
         niche: 'gaming',
@@ -315,7 +315,7 @@ describe('Sprint 2A Core Gameplay Engine', () => {
       payload: { sourceId: 's-0' },
     });
     expect(deleted.ok).toBe(true);
-    if (deleted.ok) expect(deleted.state.sourceLibrary).toHaveLength(11);
+    if (deleted.ok) expect(deleted.state.sourceLibrary).toHaveLength(15);
   });
 
   it('validates 7 large 5-6 cell polyominoes, 4x4..7x7 sizing, lockedRotation, and Block-Edit adjacency rules', () => {

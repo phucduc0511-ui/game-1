@@ -1,8 +1,8 @@
 import type { GameConfig } from '@game-types/index';
 
 /**
- * Sprint 2A career configuration: 5-year horizon (60 months × 28 days),
- * 12-slot raw source hard drive, and stamina/hunger daily loop.
+ * Sprint 2B career configuration: 5-year horizon (60 months × 28 days × 4 time slots),
+ * 16-slot raw source hard drive, and stamina/hunger daily loop.
  * Owned by [GAMEPLAY].
  */
 export const DEFAULT_GAME_CONFIG: GameConfig = {
@@ -10,7 +10,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   maxCareerMonths: 60,
   maxYears: 5,
   daysPerMonth: 28,
-  maxSourceStorage: 12,
+  maxSourceStorage: 16,
   minRetireMonth: 12,
   actionPointsPerMonth: 3,
   baseStartingCash: 800,
@@ -19,7 +19,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
 };
 
 /**
- * Internal balance knobs (Sprint 2A).
+ * Internal balance knobs (Sprint 2B).
  * Not part of the `src/types/` contract — tune freely inside `src/core/`.
  */
 export const BALANCE = {
@@ -50,20 +50,23 @@ export const BALANCE = {
     apCost: { standard: 1, ambitious: 2 },
     staminaCost: { standard: 22, ambitious: 36 },
     hungerCost: { standard: 14, ambitious: 22 },
+    timeSlotCost: { standard: 1, ambitious: 2 },
     editStaminaCost: { standard: 16, ambitious: 26 },
     editHungerCost: { standard: 10, ambitious: 16 },
+    editTimeSlotCost: { standard: 1, ambitious: 2 },
     ambitiousSupplyMultiplier: 1.5,
     ambitiousVitalsMultiplier: 1.6,
     ambitiousQualityMultiplier: 1.15,
     secondaryNicheSupplyShare: 0.5,
   },
-  /** Daily cycle, stamina & hunger (Sprint 2A) */
+  /** Daily 4-slot cycle, stamina, hunger & anti-exploit limits (Sprint 2B) */
   dayCycle: {
     daysPerMonth: 28,
+    slotsPerDay: 4,
     initialHunger: 80,
-    sleepBaseStaminaRestore: 62,
+    sleepBaseStaminaRestore: 64,
     sleepHungerDrop: 18,
-    sleepStressRelief: 2,
+    sleepStressRelief: 3,
     /** Hunger < 25 penalizes sleep stamina recovery & adds light stress */
     hungryThreshold: 25,
     hungryStaminaPenalty: 22,
@@ -71,17 +74,31 @@ export const BALANCE = {
     /** Starving (< 20) also drains health when sleeping */
     starvingThreshold: 20,
     starvingHealthPenalty: 3,
+    /** Forced sleep penalty when pushing past `night` or collapsing from exhaustion */
+    lateNightStaminaPenalty: 12,
+    lateNightStressPenalty: 4,
+    /** Anti-exploit daily caps */
+    maxSideGigsPerDay: 1,
+    maxQuickSnacksPerDay: 2,
+    quickSnackRepeatStressPenalty: 4,
+    mainMealMaxHungerThreshold: 85,
+    tidyRoomStressRelief: 6,
+    /** Time slots & resource costs for daily actions */
+    sideGigTimeSlots: 2,
+    sideGigStaminaCost: 28,
+    sideGigHungerCost: 16,
+    socialTimeSlots: 1,
+    socialStaminaCost: 16,
+    socialHungerCost: 8,
+    restTimeSlots: { basic_rest: 1, wellness_day: 2 },
+    restHungerCost: 6,
+    mainMealTimeSlots: 1,
     /** Multi-day actions */
     courseDaysBasic: 2,
     courseDaysPro: 3,
     courseHungerCost: 14,
-    socialStaminaCost: 16,
-    socialHungerCost: 8,
-    sideGigStaminaCost: 26,
-    sideGigHungerCost: 16,
-    restHungerCost: 6,
   },
-  /** Content performance (GDD §3.3 & §4) */
+  /** Content performance & Outdoor ROI (GDD §3.3, §4 & Sprint 2B) */
   content: {
     talentMatchMultiplier: 1.15,
     trendHunterMultiplier: 1.15,
@@ -113,6 +130,16 @@ export const BALANCE = {
     dramaBookingPayoutFactor: 0.75,
     dramaBookingReputationPenalty: -6,
     dramaHookStressRisk: 5,
+    /** Sprint 2B Outdoor ROI boost (2+ outdoor sources or outdoor + B-Roll/Voiceover combo) */
+    outdoorMultiQualityBonus: 12,
+    outdoorComboQualityBonus: 7,
+    outdoorCapLift: 12,
+    outdoorMultiReachMultiplier: 1.48,
+    outdoorComboReachMultiplier: 1.25,
+    outdoorMultiSubConvMultiplier: 1.38,
+    outdoorComboSubConvMultiplier: 1.2,
+    outdoorMultiViralBonus: 0.09,
+    outdoorComboViralBonus: 0.04,
   },
   /** Life sim (GDD §3) */
   life: {

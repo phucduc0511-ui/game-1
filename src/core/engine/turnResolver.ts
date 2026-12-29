@@ -15,7 +15,7 @@ import { ALL_TALENT_IDS } from '../data/niches';
 import { getPlatform } from '../data/platforms';
 import { createRng, type SeededRng } from '../rng';
 import { simulateContentPerformance } from './contentSimulator';
-import { advanceCalendarDays, performBuyMeal, performEatMeal } from './dayCycle';
+import { advanceCalendarDays, advanceTimeSlots, performBuyMeal, performEatMeal } from './dayCycle';
 import {
   autoPackBlocks,
   placeBlockOnGrid,
@@ -34,6 +34,7 @@ import {
   performSideGig,
   performSocialize,
   rollMonthlyBookingOffer,
+  tidyRoomClutter,
 } from './lifeSim';
 import {
   advanceSessionToEditing,
@@ -45,17 +46,23 @@ import {
   validateContentDraft,
 } from './productionSession';
 import {
+  countPlacedOutdoorSources,
   createDramaSourceFromIncident,
   performDeleteSource,
   performFilmSource,
+  performFinishFilmingBatch,
+  performRecordBatchTake,
   performStartEditFromSources,
+  performStartFilmingBatch,
 } from './sourceLibrary';
 import {
   adjustStressDelta,
   appendLog,
   clampStat,
+  createDefaultDailyCounters,
   failResult,
   getCurrentDay,
+  getTimeSlot,
   okResult,
   patchVitals,
 } from './stateHelpers';
@@ -64,6 +71,13 @@ import {
   performTakeCourse,
   performUpgradeEnvironment,
 } from './upgradeSystem';
+import {
+  buyCatalogItem,
+  equipLookItem,
+  equipRoomItem,
+  performSetAvatarSnapshot,
+  performSwitchRoom,
+} from './wardrobeSystem';
 
 const PRODUCTION_SESSION_ACTIONS: ReadonlySet<GameAction['type']> = new Set([
   'SUBMIT_FILMING',
@@ -72,6 +86,11 @@ const PRODUCTION_SESSION_ACTIONS: ReadonlySet<GameAction['type']> = new Set([
   'ROTATE_TRAY_BLOCK',
   'AUTO_PACK_EDIT_GRID',
   'FINISH_PRODUCTION',
+]);
+
+const BATCH_SESSION_ACTIONS: ReadonlySet<GameAction['type']> = new Set([
+  'RECORD_BATCH_TAKE',
+  'FINISH_FILMING_BATCH',
 ]);
 
 function detectVitalFailure(creator: CreatorState): RunEndReason | null {
@@ -97,6 +116,7 @@ function finalizeEndedRun(
     {
       ...state,
       activeProduction: null,
+      activeFilmingBatch: null,
       pendingEvent: null,
       pendingBookingOffer: null,
       pendingDevelopmentDraft: null,
@@ -109,6 +129,8 @@ function finalizeEndedRun(
   return okResult(endedState, {
     actionType,
     month: endedState.currentMonth,
+    day: getCurrentDay(endedState),
+    timeSlot: getTimeSlot(endedState),
     summaryText: headline,
     runEndedSummary: summary,
     ...extraReport,
@@ -291,6 +313,7 @@ function handleFinishProduction(state: RunState): ActionResult {
     ? 0
     : calculateSupplyCost(state.creator, session.draft);
 
+  const outdoorSourceCount = countPlacedOutdoorSources(state, session);
   const sim = simulateContentPerformance({
     state,
     contentId: session.sessionId,
@@ -300,6 +323,7 @@ function handleFinishProduction(state: RunState): ActionResult {
     editScore: editBreakdown.totalEditScore,
     editBreakdown,
     bookingOffer,
+    outdoorSourceCount,
     rng,
   });
 
@@ -328,7 +352,7 @@ function handleFinishProduction(state: RunState): ActionResult {
   const summaryText = `Xuất clip [${sim.result.grade}] (${sim.result.qualityScore}đ): ${sim.result.views} views, +${sim.result.newSubscribers} sub, +${sim.result.revenue} doanh thu.`;
   const nextRecent = [sim.result, ...state.recentContent].slice(0, 24);
 
-  const workingState = appendLog(
+  let workingState = appendLog(
     {
       ...state,
       rngState: rng.getState(),
@@ -354,12 +378,27 @@ function handleFinishProduction(state: RunState): ActionResult {
     });
   }
 
+  const slotsSpent = session.consumedSourceIds?.length
+    ? BALANCE.production.editTimeSlotCost[session.draft.scope]
+    : BALANCE.production.timeSlotCost[session.draft.scope];
+  const slotAdv = advanceTimeSlots(
+    workingState,
+    slotsSpent,
+    pendingDraft ? undefined : handleEndMonth,
+  );
+  workingState = slotAdv.state;
+
   return okResult(workingState, {
     actionType: 'FINISH_PRODUCTION',
-    month: state.currentMonth,
+    month: workingState.currentMonth,
+    day: getCurrentDay(workingState),
+    timeSlot: getTimeSlot(workingState),
     summaryText,
     contentResult: sim.result,
     ...(pendingDraft ? { triggeredDevelopmentDraft: pendingDraft } : {}),
+    ...(workingState.isEnded && workingState.summary
+      ? { runEndedSummary: workingState.summary }
+      : {}),
   });
 }
 
@@ -423,7 +462,7 @@ function handleProduceContentAuto(
   }
 
   const summaryText = `⚡ Làm Nhanh [${sim.result.grade}] (${sim.result.qualityScore}đ): ${sim.result.views} views, +${sim.result.newSubscribers} sub, +${sim.result.revenue} doanh thu.`;
-  const workingState = appendLog(
+  let workingState = appendLog(
     {
       ...preDeductedState,
       rngState: rng.getState(),
@@ -447,12 +486,24 @@ function handleProduceContentAuto(
     });
   }
 
+  const slotAdv = advanceTimeSlots(
+    workingState,
+    BALANCE.production.timeSlotCost[action.payload.scope],
+    pendingDraft ? undefined : handleEndMonth,
+  );
+  workingState = slotAdv.state;
+
   return okResult(workingState, {
     actionType: 'PRODUCE_CONTENT_AUTO',
-    month: state.currentMonth,
+    month: workingState.currentMonth,
+    day: getCurrentDay(workingState),
+    timeSlot: getTimeSlot(workingState),
     summaryText,
     contentResult: sim.result,
     ...(pendingDraft ? { triggeredDevelopmentDraft: pendingDraft } : {}),
+    ...(workingState.isEnded && workingState.summary
+      ? { runEndedSummary: workingState.summary }
+      : {}),
   });
 }
 
@@ -768,6 +819,10 @@ function handleEndMonth(state: RunState): ActionResult {
     rngState: rng.getState(),
     currentMonth: nextMonth,
     currentDay: 1,
+    timeSlot: 'morning',
+    timeSlotIndex: 0,
+    dailyCounters: createDefaultDailyCounters(),
+    activeFilmingBatch: null,
     actionPointsRemaining: refresh.actionPoints,
     creator: refresh.creator,
     currentTrend: nextTrend,
@@ -810,6 +865,7 @@ function handleEndMonth(state: RunState): ActionResult {
     actionType: 'END_MONTH',
     month: nextMonth,
     day: 1,
+    timeSlot: 'morning',
     summaryText,
     upkeepPaid,
     salaryEarned: refresh.salaryEarned,
@@ -821,8 +877,8 @@ function handleEndMonth(state: RunState): ActionResult {
 }
 
 /**
- * Sprint 2A `sleepNextDay(state)`: advances `currentDay + 1`, restores stamina (penalized when hungry),
- * and automatically settles the month when crossing Day 28 -> Day 1 of the next month.
+ * Sprint 2A/2B `sleepNextDay(state)`: advances `currentDay + 1`, resets `timeSlot` to `morning` and `dailyCounters`,
+ * restores stamina (penalized when hungry), and automatically settles the month when crossing Day 28 -> Day 1 of the next month.
  */
 export function sleepNextDay(state: RunState): ActionResult {
   if (state.isEnded) {
@@ -840,6 +896,7 @@ export function sleepNextDay(state: RunState): ActionResult {
       actionType: 'SLEEP_NEXT_DAY',
       month: finalState.currentMonth,
       day: getCurrentDay(finalState),
+      timeSlot: getTimeSlot(finalState),
       summaryText: `Ngủ qua Ngày 28 → ${monthReport.summaryText}`,
     });
   }
@@ -859,14 +916,15 @@ export function sleepNextDay(state: RunState): ActionResult {
 
   const nextDay = getCurrentDay(nextState);
   const summaryText = advanced.sleptHungry
-    ? `Ngủ sang Ngày ${nextDay} (đói bụng: chỉ hồi +${advanced.staminaRecoveredTotal} Thể lực, +Stress nhẹ).`
-    : `Ngủ ngon sang Ngày ${nextDay} (+${advanced.staminaRecoveredTotal} Thể lực).`;
+    ? `Ngủ sang Sáng Ngày ${nextDay} (đói bụng: chỉ hồi +${advanced.staminaRecoveredTotal} Thể lực, +Stress nhẹ).`
+    : `Ngủ ngon sang Sáng Ngày ${nextDay} (+${advanced.staminaRecoveredTotal} Thể lực).`;
 
   const logged = appendLog(nextState, 'life', summaryText);
   return okResult(logged, {
     actionType: 'SLEEP_NEXT_DAY',
     month: logged.currentMonth,
     day: nextDay,
+    timeSlot: getTimeSlot(logged),
     summaryText,
   });
 }
@@ -919,6 +977,26 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
     );
   }
 
+  if (
+    state.activeFilmingBatch &&
+    !BATCH_SESSION_ACTIONS.has(action.type) &&
+    action.type !== 'RETIRE_RUN'
+  ) {
+    return failResult(
+      state,
+      'BATCH_SESSION_ACTIVE',
+      'Đang trong phiên quay gộp — hãy ghi thêm take hoặc bấm Kết thúc & Lưu Source.',
+    );
+  }
+
+  if (!state.activeFilmingBatch && BATCH_SESSION_ACTIONS.has(action.type)) {
+    return failResult(
+      state,
+      'NO_ACTIVE_BATCH_SESSION',
+      'Không có phiên quay gộp nào đang diễn ra.',
+    );
+  }
+
   switch (action.type) {
     case 'PRODUCE_CONTENT_AUTO':
       return handleProduceContentAuto(state, action);
@@ -948,6 +1026,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
           actionType: 'PLACE_EDIT_BLOCK',
           month: state.currentMonth,
           day: getCurrentDay(state),
+          timeSlot: getTimeSlot(state),
           summaryText: `Đã đặt khối "${action.payload.blockId}" lên bảng dựng.`,
         },
       );
@@ -970,6 +1049,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
           actionType: 'REMOVE_EDIT_BLOCK',
           month: state.currentMonth,
           day: getCurrentDay(state),
+          timeSlot: getTimeSlot(state),
           summaryText: `Đã nhấc khối "${action.payload.blockId}" về khay.`,
         },
       );
@@ -996,6 +1076,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
           actionType: 'ROTATE_TRAY_BLOCK',
           month: state.currentMonth,
           day: getCurrentDay(state),
+          timeSlot: getTimeSlot(state),
           summaryText: `Đã xoay khối "${action.payload.blockId}" 90°.`,
         },
       );
@@ -1015,6 +1096,7 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
           actionType: 'AUTO_PACK_EDIT_GRID',
           month: state.currentMonth,
           day: getCurrentDay(state),
+          timeSlot: getTimeSlot(state),
           summaryText: '⚡ Đã tự động xếp tối ưu các khối vào bảng dựng.',
         },
       );
@@ -1039,31 +1121,84 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       return performDeleteSource(state, action.payload.sourceId);
     case 'START_EDIT_FROM_SOURCES':
       return performStartEditFromSources(state, action.payload);
-    case 'BUY_MEAL':
-      return performBuyMeal(
+    case 'START_FILMING_BATCH': {
+      const res = performStartFilmingBatch(state, action.payload, handleEndMonth);
+      if (res.ok && !res.state.isEnded) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100 khi khởi động phiên quay.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0.';
+          return finalizeEndedRun(res.state, vitalFailure, 'START_FILMING_BATCH', reasonLabel);
+        }
+      }
+      return res;
+    }
+    case 'RECORD_BATCH_TAKE': {
+      const res = performRecordBatchTake(state, action.payload);
+      if (res.ok && !res.state.isEnded) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100 trong lúc quay gộp.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0 trong lúc quay gộp.';
+          return finalizeEndedRun(res.state, vitalFailure, 'RECORD_BATCH_TAKE', reasonLabel);
+        }
+      }
+      return res;
+    }
+    case 'FINISH_FILMING_BATCH':
+      return performFinishFilmingBatch(state);
+    case 'BUY_MEAL': {
+      const res = performBuyMeal(
         state,
         action.payload.mealId,
         action.payload.quantity ?? 1,
         action.payload.eatImmediately ?? false,
+        handleEndMonth,
       );
-    case 'EAT_MEAL':
-      return performEatMeal(state, action.payload.mealId);
+      if (res.ok && !res.state.isEnded) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0.';
+          return finalizeEndedRun(res.state, vitalFailure, 'BUY_MEAL', reasonLabel);
+        }
+      }
+      return res;
+    }
+    case 'EAT_MEAL': {
+      const res = performEatMeal(state, action.payload.mealId, handleEndMonth);
+      if (res.ok && !res.state.isEnded) {
+        const vitalFailure = detectVitalFailure(res.state.creator);
+        if (vitalFailure) {
+          const reasonLabel =
+            vitalFailure === 'burnout'
+              ? 'Burnout! Căng thẳng chạm 100.'
+              : 'Suy kiệt thể chất! Sức khỏe về 0.';
+          return finalizeEndedRun(res.state, vitalFailure, 'EAT_MEAL', reasonLabel);
+        }
+      }
+      return res;
+    }
+    case 'TIDY_ROOM':
+      return tidyRoomClutter(state);
     case 'SLEEP_NEXT_DAY':
       return sleepNextDay(state);
-    case 'START_FILMING_BATCH':
-    case 'RECORD_BATCH_TAKE':
-    case 'FINISH_FILMING_BATCH':
-    case 'TIDY_ROOM':
     case 'BUY_COSMETIC_ITEM':
+      return buyCatalogItem(state, action.payload.itemId);
     case 'UPDATE_CHARACTER_LOOK':
+      return equipLookItem(state, action.payload);
     case 'UPDATE_ROOM_DECOR':
+      return equipRoomItem(state, action.payload);
     case 'SWITCH_ROOM':
+      return performSwitchRoom(state, action.payload.roomId);
     case 'SET_AVATAR_SNAPSHOT':
-      return failResult(
-        state,
-        'NOT_IMPLEMENTED',
-        `Hành động Sprint 2B "${action.type}" đang chờ [GAMEPLAY-2B] triển khai.`,
-      );
+      return performSetAvatarSnapshot(state, action.payload.avatarDataUrl);
     case 'TAKE_COURSE': {
       const res = performTakeCourse(state, action.payload.courseId, handleEndMonth);
       if (res.ok && !res.state.isEnded) {
@@ -1083,16 +1218,16 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
     case 'UPGRADE_ENVIRONMENT':
       return performUpgradeEnvironment(state, action.payload.targetTier);
     case 'SOCIALIZE':
-      return performSocialize(state, action.payload.relationship);
+      return performSocialize(state, action.payload.relationship, handleEndMonth);
     case 'BORROW_FROM_FAMILY':
       return performBorrowFromFamily(state);
     case 'QUIT_DAY_JOB':
       return performQuitDayJob(state);
     case 'REST':
-      return performRest(state, action.payload.option);
+      return performRest(state, action.payload.option, handleEndMonth);
     case 'SIDE_GIG': {
-      const res = performSideGig(state);
-      if (res.ok) {
+      const res = performSideGig(state, handleEndMonth);
+      if (res.ok && !res.state.isEnded) {
         const vitalFailure = detectVitalFailure(res.state.creator);
         if (vitalFailure) {
           const reasonLabel =

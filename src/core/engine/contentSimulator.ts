@@ -37,6 +37,8 @@ export interface ContentSimulationParams {
   readonly bookingOffer?: BookingOffer;
   readonly extraFilmingEnergyDelta?: number;
   readonly extraFilmingStressDelta?: number;
+  /** Sprint 2B: count of placed outdoor_trip / outdoor-role sources driving Outdoor ROI boost */
+  readonly outdoorSourceCount?: number;
   readonly rng: SeededRng;
 }
 
@@ -69,6 +71,7 @@ export function simulateContentPerformance(
     bookingOffer,
     extraFilmingEnergyDelta = 0,
     extraFilmingStressDelta = 0,
+    outdoorSourceCount = 0,
     rng,
   } = params;
 
@@ -79,6 +82,25 @@ export function simulateContentPerformance(
   const supplyOpt = getSupplyOption(draft.supplyTier);
 
   const ownsSelectedTalent = creator.talents.includes(draft.talentId);
+
+  // Sprint 2B Outdoor ROI detection
+  const adjacencyLogsPreview = editBreakdown.adjacencyLogs ?? [];
+  const hasOutdoorComboAdjacency = adjacencyLogsPreview.some(
+    (log) =>
+      log.ruleId === 'outdoor_broll_cinematic' ||
+      (log.ruleId === 'audio_aroll_synergy' && log.label.includes('Ngoại cảnh')),
+  );
+  const hasMultiOutdoorBoost = outdoorSourceCount >= 2;
+  const hasOutdoorComboBoost = !hasMultiOutdoorBoost && outdoorSourceCount >= 1 && hasOutdoorComboAdjacency;
+  const outdoorQualityBonus = hasMultiOutdoorBoost
+    ? BALANCE.content.outdoorMultiQualityBonus
+    : hasOutdoorComboBoost
+      ? BALANCE.content.outdoorComboQualityBonus
+      : 0;
+  const effectiveQualityCap =
+    hasMultiOutdoorBoost || hasOutdoorComboBoost
+      ? Math.min(100, environment.qualityCap + BALANCE.content.outdoorCapLift)
+      : environment.qualityCap;
 
   // 1. Quality score & grade
   const weightedSkill =
@@ -101,7 +123,7 @@ export function simulateContentPerformance(
     0,
     100,
   );
-  const rawQuality = 0.35 * filmingScore + 0.4 * editScore + 0.25 * craftScore;
+  const rawQuality = 0.35 * filmingScore + 0.4 * editScore + 0.25 * craftScore + outdoorQualityBonus;
   const scopeQualityMult =
     draft.scope === 'ambitious' ? BALANCE.production.ambitiousQualityMultiplier : 1;
   const energyQualityMult =
@@ -109,7 +131,7 @@ export function simulateContentPerformance(
       ? BALANCE.content.lowEnergyQualityMultiplier
       : 1;
   const qualityScore = clamp(
-    Math.round(Math.min(environment.qualityCap, rawQuality * scopeQualityMult * energyQualityMult)),
+    Math.round(Math.min(effectiveQualityCap, rawQuality * scopeQualityMult * energyQualityMult)),
     0,
     100,
   );
@@ -211,10 +233,27 @@ export function simulateContentPerformance(
   const partnerCollabActive =
     creator.relationships.partner_collab >= BALANCE.life.partnerCollabThreshold;
 
+  const outdoorViralBonus = hasMultiOutdoorBoost
+    ? BALANCE.content.outdoorMultiViralBonus
+    : hasOutdoorComboBoost
+      ? BALANCE.content.outdoorComboViralBonus
+      : 0;
+  const outdoorReachMultiplier = hasMultiOutdoorBoost
+    ? BALANCE.content.outdoorMultiReachMultiplier
+    : hasOutdoorComboBoost
+      ? BALANCE.content.outdoorComboReachMultiplier
+      : 1;
+  const outdoorSubConvMultiplier = hasMultiOutdoorBoost
+    ? BALANCE.content.outdoorMultiSubConvMultiplier
+    : hasOutdoorComboBoost
+      ? BALANCE.content.outdoorComboSubConvMultiplier
+      : 1;
+
   const viralChance = clamp(
     platform.viralBaseChance +
       supplyOpt.viralChanceBonus +
       adjacencyViralBonus +
+      outdoorViralBonus +
       (ownsSelectedTalent && draft.talentId === 'comedy' ? 0.05 : 0) +
       (partnerCollabActive ? 0.04 : 0) +
       (hasCard(creator, CARD_IDS.viralSpark) ? CARD_TUNING.viralSparkChance : 0) +
@@ -253,6 +292,7 @@ export function simulateContentPerformance(
         viralMultiplier *
         dramaMultiplier *
         cardReachMultiplier *
+        outdoorReachMultiplier *
         noise,
     ),
   );
@@ -262,7 +302,10 @@ export function simulateContentPerformance(
       ? 1.15
       : 1;
   const subRate =
-    (platCfg.subConversion * (0.4 + (qualityScore / 100) * 1.1) * retentionBoost) /
+    (platCfg.subConversion *
+      (0.4 + (qualityScore / 100) * 1.1) *
+      retentionBoost *
+      outdoorSubConvMultiplier) /
     (1 + prevPlatformSubs / BALANCE.content.subConversionSoftCap);
   const newSubscribers = Math.max(1, Math.round(views * subRate));
 

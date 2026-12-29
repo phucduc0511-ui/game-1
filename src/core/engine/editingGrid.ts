@@ -276,6 +276,12 @@ function evaluateRolePair(roleA: SourceRole, roleB: SourceRole): AdjacencyPairEv
         label: 'B-Roll chạm Ngoại cảnh: Hình ảnh chỉn chu, điện ảnh',
         scoreDelta: 8,
       };
+    case 'audio+outdoor':
+      return {
+        ruleId: 'audio_aroll_synergy',
+        label: 'Thuyết minh chạm Ngoại cảnh: Phóng sự sống động',
+        scoreDelta: 7,
+      };
     case 'drama+hook':
       return {
         ruleId: 'drama_hook_viral',

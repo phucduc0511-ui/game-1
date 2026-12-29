@@ -1,5 +1,6 @@
 import type {
   ActionResult,
+  ActiveFilmingBatchSession,
   ActiveProductionSession,
   BookingOffer,
   ContentDraftInput,
@@ -13,6 +14,7 @@ import type {
   PolyominoShapeId,
   RunState,
   SourceRole,
+  SupplyTier,
   VideoSource,
 } from '@game-types/index';
 import { BALANCE, DEFAULT_GAME_CONFIG } from '../config';
@@ -23,11 +25,12 @@ import {
   getPolyominoTemplate,
 } from '../data/blocks';
 import { CARD_IDS, CARD_TUNING, FILMING_INCIDENTS } from '../data/cardsAndEvents';
+import { getFilmingSessionConfig } from '../data/filmingSessions';
 import { ALL_TALENT_IDS, getNiche } from '../data/niches';
 import { PLATFORMS } from '../data/platforms';
 import { getSupplyOption } from '../data/upgrades';
 import { createRng, type SeededRng } from '../rng';
-import { advanceCalendarDays } from './dayCycle';
+import { advanceCalendarDays, advanceTimeSlots } from './dayCycle';
 import {
   createEditGridState,
   getEditGridSizeForScope,
@@ -42,6 +45,7 @@ import {
   failResult,
   getCurrentDay,
   getStamina,
+  getTimeSlot,
   hasCard,
   okResult,
   patchVitals,
@@ -277,7 +281,7 @@ export function createDramaSourceFromIncident(params: {
 }
 
 /**
- * Executes `FILM_SOURCE`: shoots raw footage in 1 of the 5 contexts and stores it in `sourceLibrary` (max 12 slots).
+ * Executes `FILM_SOURCE`: shoots raw footage in 1 of the 5 contexts and stores it in `sourceLibrary` (max 16 slots).
  * Outdoor trips cost extra travel money + stamina + 1–2 calendar days.
  */
 export function performFilmSource(
@@ -285,7 +289,7 @@ export function performFilmSource(
   input: FilmSourceInput,
   settleMonthEnd: (monthEndState: RunState) => ActionResult,
 ): ActionResult {
-  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12;
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
   const currentLibrary = state.sourceLibrary ?? [];
   if (currentLibrary.length >= maxStorage) {
     return failResult(
@@ -687,4 +691,349 @@ export function performStartEditFromSources(
     day: getCurrentDay(state),
     summaryText,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Sprint 2B Multi-Take Batch Filming Session (START / RECORD / FINISH)
+// ---------------------------------------------------------------------------
+
+/**
+ * Starts a multi-take Batch Filming session (1× startup fee & time cost, then 1..maxTakes takes).
+ * Outdoor trips pay travel cost once and can capture up to 3 sources (Hook / A-Roll Outdoor / B-Roll).
+ */
+export function performStartFilmingBatch(
+  state: RunState,
+  payload: {
+    readonly context: FilmingContext;
+    readonly niche: NicheId;
+    readonly supplyTier: SupplyTier;
+  },
+  settleMonthEnd: (monthEndState: RunState) => ActionResult,
+): ActionResult {
+  if (state.activeFilmingBatch) {
+    return failResult(
+      state,
+      'BATCH_SESSION_ACTIVE',
+      'Đang có phiên quay gộp mở — hãy ghi thêm take hoặc kết thúc phiên trước.',
+    );
+  }
+  if (!ALL_FILMING_CONTEXTS.includes(payload.context)) {
+    return failResult(state, 'INVALID_PAYLOAD', 'Bối cảnh quay không hợp lệ.');
+  }
+  if (!state.unlockedNiches.includes(payload.niche)) {
+    return failResult(state, 'NICHE_LOCKED', `Ngành "${payload.niche}" chưa được mở khóa.`);
+  }
+
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
+  const currentLibrary = state.sourceLibrary ?? [];
+  if (currentLibrary.length >= maxStorage) {
+    return failResult(
+      state,
+      'SOURCE_STORAGE_FULL',
+      `Ổ cứng Source đã đầy (${currentLibrary.length}/${maxStorage} ô). Hãy dựng video hoặc xóa bớt source cũ.`,
+    );
+  }
+
+  const sessionCfg = getFilmingSessionConfig(payload.context);
+  const ctxDef = FILMING_CONTEXT_DEFINITIONS[payload.context];
+  const nicheDef = getNiche(payload.niche);
+  const supplyOpt = getSupplyOption(payload.supplyTier);
+
+  const currentStamina = getStamina(state.creator);
+  if (currentStamina < sessionCfg.startupStaminaCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để mở phiên quay ${ctxDef.label} (cần ${sessionCfg.startupStaminaCost}, hiện có ${currentStamina}).`,
+    );
+  }
+
+  const setupSupplyCost = Math.max(
+    0,
+    Math.round(
+      nicheDef.baseSupplyCost *
+        0.5 *
+        supplyOpt.costMultiplier *
+        state.creator.passiveModifiers.supplyCostMultiplier,
+    ),
+  );
+  const totalStartupCost = sessionCfg.startupCost + setupSupplyCost;
+  if (state.creator.finances.cash < totalStartupCost) {
+    return failResult(
+      state,
+      'INSUFFICIENT_FUNDS',
+      `Không đủ tiền khởi động phiên quay ${ctxDef.label} (cần ${totalStartupCost}, hiện có ${state.creator.finances.cash}).`,
+    );
+  }
+
+  const rng = createRng(state.rngState);
+  const sessionId = `batch-m${state.currentMonth}d${getCurrentDay(state)}-${rng.int(100, 999)}`;
+
+  const batch: ActiveFilmingBatchSession = {
+    sessionId,
+    context: payload.context,
+    niche: payload.niche,
+    supplyTier: payload.supplyTier,
+    maxTakes: sessionCfg.maxTakes,
+    completedTakes: 0,
+    capturedSources: [],
+    startupPaid: true,
+    allowEarlyStop: sessionCfg.allowEarlyStop,
+  };
+
+  let workingState: RunState = {
+    ...state,
+    rngState: rng.getState(),
+    activeFilmingBatch: batch,
+    creator: {
+      ...state.creator,
+      vitals: patchVitals(state.creator, {
+        staminaDelta: -sessionCfg.startupStaminaCost,
+      }),
+      finances: {
+        ...state.creator.finances,
+        cash: state.creator.finances.cash - totalStartupCost,
+      },
+    },
+  };
+
+  if (payload.context === 'outdoor_trip') {
+    const daysSpent = payload.niche === 'travel' && payload.supplyTier === 'premium' ? 2 : 1;
+    const advanced = advanceCalendarDays(workingState, daysSpent, settleMonthEnd, {
+      recoverSleepEachDay: false,
+    });
+    workingState = advanced.state;
+  } else {
+    const slotAdv = advanceTimeSlots(workingState, sessionCfg.timeSlotsCost, settleMonthEnd);
+    workingState = slotAdv.state;
+  }
+
+  // If the run ended due to month-end settlement during travel, clear active batch
+  if (workingState.isEnded) {
+    workingState = { ...workingState, activeFilmingBatch: null };
+  }
+
+  const summaryText = `🎬 Khởi động phiên quay gộp ${ctxDef.label} (${nicheDef.name}, tối đa ${sessionCfg.maxTakes} source, phí khởi động -${totalStartupCost} tiền, -${sessionCfg.startupStaminaCost} Thể lực).`;
+  if (!workingState.isEnded) {
+    workingState = appendLog(workingState, 'content', summaryText);
+  }
+
+  return okResult(workingState, {
+    actionType: 'START_FILMING_BATCH',
+    month: workingState.currentMonth,
+    day: getCurrentDay(workingState),
+    timeSlot: getTimeSlot(workingState),
+    summaryText,
+    ...(workingState.isEnded && workingState.summary
+      ? { runEndedSummary: workingState.summary }
+      : {}),
+  });
+}
+
+/**
+ * Records one take inside the currently active Batch Filming session without repaying startup cost.
+ */
+export function performRecordBatchTake(state: RunState, input: FilmSourceInput): ActionResult {
+  const batch = state.activeFilmingBatch;
+  if (!batch) {
+    return failResult(
+      state,
+      'NO_ACTIVE_BATCH_SESSION',
+      'Không có phiên quay gộp nào đang diễn ra.',
+    );
+  }
+  if (batch.completedTakes >= batch.maxTakes) {
+    return failResult(
+      state,
+      'BATCH_MAX_TAKES_REACHED',
+      `Đã quay đủ ${batch.maxTakes}/${batch.maxTakes} take của phiên này. Hãy bấm Kết thúc & Lưu Source.`,
+    );
+  }
+
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
+  const totalOccupiedAfter = (state.sourceLibrary?.length ?? 0) + batch.capturedSources.length;
+  if (totalOccupiedAfter >= maxStorage) {
+    return failResult(
+      state,
+      'SOURCE_STORAGE_FULL',
+      `Ổ cứng Source không còn chỗ trống (${totalOccupiedAfter}/${maxStorage} ô). Hãy kết thúc phiên và dọn ổ cứng.`,
+    );
+  }
+
+  if (!ALL_SOURCE_ROLES.includes(input.role) || input.role === 'booking') {
+    return failResult(state, 'INVALID_PAYLOAD', 'Vai trò source không hợp lệ.');
+  }
+
+  const sessionCfg = getFilmingSessionConfig(batch.context);
+  const ctxDef = FILMING_CONTEXT_DEFINITIONS[batch.context];
+  const nicheDef = getNiche(batch.niche);
+  const supplyOpt = getSupplyOption(batch.supplyTier);
+
+  const currentStamina = getStamina(state.creator);
+  if (currentStamina < sessionCfg.staminaCostPerTake) {
+    return failResult(
+      state,
+      'INSUFFICIENT_STAMINA',
+      `Không đủ Thể lực để quay thêm take (cần ${sessionCfg.staminaCostPerTake}, hiện có ${currentStamina}). Bạn có thể bấm Dừng sớm để lưu các source đã quay.`,
+    );
+  }
+
+  const rng = createRng(state.rngState);
+  const miniScore =
+    typeof input.miniGameScore === 'number' && Number.isFinite(input.miniGameScore)
+      ? clamp(Math.round(input.miniGameScore), 15, 100)
+      : scoreContextMiniGame(batch.context, rng.range(0.4, 0.95), state.creator).score;
+  const incidentScoreBonus =
+    typeof input.incidentScoreBonus === 'number' && Number.isFinite(input.incidentScoreBonus)
+      ? clamp(Math.round(input.incidentScoreBonus), -25, 25)
+      : 0;
+  const incidentEnergyDelta =
+    typeof input.incidentEnergyDelta === 'number' && Number.isFinite(input.incidentEnergyDelta)
+      ? clamp(Math.round(input.incidentEnergyDelta), -25, 15)
+      : 0;
+  const incidentStressDelta =
+    typeof input.incidentStressDelta === 'number' && Number.isFinite(input.incidentStressDelta)
+      ? clamp(Math.round(input.incidentStressDelta), -20, 30)
+      : 0;
+
+  const favoredBonus = ctxDef.favoredNiches.includes(batch.niche) ? ctxDef.favoredNicheBonus : 0;
+  const gearBonus = Math.round(totalEquipmentQualityBonus(state.creator) * 0.25);
+  const outdoorBatchSynergy = batch.context === 'outdoor_trip' ? 4 : 0;
+  const quality = clamp(
+    Math.round(
+      miniScore * 0.65 +
+        incidentScoreBonus +
+        ctxDef.baseQualityBonus +
+        favoredBonus +
+        supplyOpt.qualityBonus * 0.5 +
+        gearBonus +
+        outdoorBatchSynergy,
+    ),
+    20,
+    100,
+  );
+
+  const resolvedRole: SourceRole =
+    batch.context === 'outdoor_trip' && input.role === 'aroll' ? 'outdoor' : input.role;
+  const isDrama = resolvedRole === 'drama';
+  const shapeInfo = pickSourceShape(resolvedRole, quality, isDrama, rng);
+  const takeNumber = batch.completedTakes + 1;
+
+  const createdSource: VideoSource = {
+    id: `${batch.sessionId}-t${takeNumber}-${rng.int(100, 999)}`,
+    label: `${ctxDef.label} · ${nicheDef.name} #${takeNumber} (${resolvedRole.toUpperCase()})`,
+    context: batch.context,
+    niche: batch.niche,
+    role: resolvedRole,
+    quality,
+    isDrama,
+    createdMonth: state.currentMonth,
+    createdDay: getCurrentDay(state),
+    shapeId: shapeInfo.shapeId,
+    lockedRotation: shapeInfo.lockedRotation,
+  };
+
+  const rawStressGain =
+    Math.max(0, Math.round(nicheDef.baseStressCost * 0.45)) +
+    (isDrama ? 4 : 0) +
+    incidentStressDelta;
+  const stressGain =
+    rawStressGain > 0 ? adjustStressDelta(state.creator, rawStressGain) : rawStressGain;
+  const healthLoss = Math.max(0, Math.round(nicheDef.baseHealthCost * 0.35));
+
+  const nextBatch: ActiveFilmingBatchSession = {
+    ...batch,
+    completedTakes: takeNumber,
+    capturedSources: [...batch.capturedSources, createdSource],
+  };
+
+  const summaryText = `🎥 Take ${takeNumber}/${batch.maxTakes}: "${createdSource.label}" (Chất lượng ${quality}/100, -${sessionCfg.staminaCostPerTake} Thể lực).`;
+  const nextState = appendLog(
+    {
+      ...state,
+      rngState: rng.getState(),
+      activeFilmingBatch: nextBatch,
+      creator: {
+        ...state.creator,
+        vitals: patchVitals(state.creator, {
+          staminaDelta: -sessionCfg.staminaCostPerTake + incidentEnergyDelta,
+          hungerDelta: -sessionCfg.hungerCostPerTake,
+          healthDelta: -healthLoss,
+          stressDelta: stressGain,
+        }),
+      },
+    },
+    'content',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'RECORD_BATCH_TAKE',
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
+    summaryText,
+    createdSource,
+  });
+}
+
+/**
+ * Finishes an active Batch Filming session (supports early stop after Take 1 or 2)
+ * and commits all captured sources into `state.sourceLibrary` (up to `maxSourceStorage = 16`).
+ */
+export function performFinishFilmingBatch(state: RunState): ActionResult {
+  const batch = state.activeFilmingBatch;
+  if (!batch) {
+    return failResult(
+      state,
+      'NO_ACTIVE_BATCH_SESSION',
+      'Không có phiên quay gộp nào để kết thúc.',
+    );
+  }
+
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
+  const existing = state.sourceLibrary ?? [];
+  const availableSlots = Math.max(0, maxStorage - existing.length);
+  const committed = batch.capturedSources.slice(0, availableSlots);
+  const nextLibrary = [...existing, ...committed];
+
+  const summaryText =
+    committed.length > 0
+      ? `💾 Kết thúc phiên quay gộp: đã cất ${committed.length} Source vào ổ cứng (${nextLibrary.length}/${maxStorage} ô).`
+      : 'Đã đóng phiên quay gộp (chưa lưu thêm Source nào).';
+
+  const nextState = appendLog(
+    {
+      ...state,
+      activeFilmingBatch: null,
+      sourceLibrary: nextLibrary,
+    },
+    'content',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'FINISH_FILMING_BATCH',
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
+    summaryText,
+  });
+}
+
+/** Counts how many placed blocks in an editing session originated from `outdoor_trip` or carry role `outdoor`. */
+export function countPlacedOutdoorSources(
+  state: RunState,
+  session: ActiveProductionSession,
+): number {
+  if (!session.editGrid) return 0;
+  const byId = new Map<string, VideoSource>((state.sourceLibrary ?? []).map((s) => [s.id, s]));
+  let count = 0;
+  for (const placed of session.editGrid.placed) {
+    const src = placed.block.sourceId ? byId.get(placed.block.sourceId) : undefined;
+    if (src?.context === 'outdoor_trip' || placed.block.role === 'outdoor') {
+      count += 1;
+    }
+  }
+  return count;
 }

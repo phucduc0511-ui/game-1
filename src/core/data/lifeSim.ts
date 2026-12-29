@@ -117,21 +117,21 @@ export interface RestOptionDefinition {
 export const REST_OPTIONS: ReadonlyArray<RestOptionDefinition> = [
   {
     id: 'basic_rest',
-    label: 'Ngủ bù cả ngày',
+    label: 'Chợp mắt & Thư giãn (1 buổi)',
     apCost: 1,
     cashCost: 0,
-    energyDelta: 35,
+    energyDelta: 14,
     healthDelta: 8,
-    stressDelta: -10,
+    stressDelta: -12,
   },
   {
     id: 'wellness_day',
-    label: 'Gym + Spa chăm sóc bản thân',
+    label: 'Chữa lành: Gym + Spa (2 buổi)',
     apCost: 1,
     cashCost: 150,
-    energyDelta: 50,
+    energyDelta: 22,
     healthDelta: 18,
-    stressDelta: -22,
+    stressDelta: -24,
   },
 ];
 

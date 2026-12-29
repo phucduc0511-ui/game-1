@@ -22,6 +22,7 @@ import {
 import { ALL_TALENT_IDS, TREND_TOPICS } from '../data/niches';
 import { getEnvironment } from '../data/upgrades';
 import type { SeededRng } from '../rng';
+import { advanceTimeSlots } from './dayCycle';
 import {
   adjustStressDelta,
   appendLog,
@@ -29,7 +30,9 @@ import {
   clampVitals,
   failResult,
   getCurrentDay,
+  getDailyCounters,
   getStamina,
+  getTimeSlot,
   hasCard,
   okResult,
   patchVitals,
@@ -57,7 +60,11 @@ export function getLastSocialMonth(
   return 1;
 }
 
-export function performSocialize(state: RunState, relationship: RelationshipId): ActionResult {
+export function performSocialize(
+  state: RunState,
+  relationship: RelationshipId,
+  settleMonthEnd?: (monthEndState: RunState) => ActionResult,
+): ActionResult {
   const actionDef = SOCIAL_ACTIONS.find((a) => a.relationship === relationship);
   if (!actionDef) {
     return failResult(state, 'INVALID_PAYLOAD', 'Mối quan hệ không hợp lệ.');
@@ -108,8 +115,8 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
   };
 
   const logId = `social:${relationship}:${state.currentMonth}:${state.logs.length + 1}`;
-  const summaryText = `${actionDef.label}: +${actionDef.relationshipGain} quan hệ, ${totalStressDelta} Stress (-${staminaCost} Thể lực).`;
-  const nextState = appendLog(
+  const summaryText = `${actionDef.label}: +${actionDef.relationshipGain} quan hệ, ${totalStressDelta} Stress (-${staminaCost} Thể lực, 1 buổi).`;
+  const baseState = appendLog(
     {
       ...state,
       actionPointsRemaining: Math.max(0, state.actionPointsRemaining - actionDef.apCost),
@@ -119,12 +126,16 @@ export function performSocialize(state: RunState, relationship: RelationshipId):
     summaryText,
     logId,
   );
+  const slotAdv = advanceTimeSlots(baseState, BALANCE.dayCycle.socialTimeSlots, settleMonthEnd);
+  const nextState = slotAdv.state;
 
   return okResult(nextState, {
     actionType: 'SOCIALIZE',
-    month: state.currentMonth,
-    day: getCurrentDay(state),
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
     summaryText,
+    ...(nextState.isEnded && nextState.summary ? { runEndedSummary: nextState.summary } : {}),
   });
 }
 
@@ -167,6 +178,7 @@ export function performBorrowFromFamily(state: RunState): ActionResult {
     actionType: 'BORROW_FROM_FAMILY',
     month: state.currentMonth,
     day: getCurrentDay(state),
+    timeSlot: getTimeSlot(state),
     summaryText,
   });
 }
@@ -228,11 +240,16 @@ export function performQuitDayJob(state: RunState): ActionResult {
     actionType: 'QUIT_DAY_JOB',
     month: state.currentMonth,
     day: getCurrentDay(state),
+    timeSlot: getTimeSlot(state),
     summaryText,
   });
 }
 
-export function performRest(state: RunState, optionId: RestOptionId): ActionResult {
+export function performRest(
+  state: RunState,
+  optionId: RestOptionId,
+  settleMonthEnd?: (monthEndState: RunState) => ActionResult,
+): ActionResult {
   const option = REST_OPTIONS.find((r) => r.id === optionId);
   if (!option) {
     return failResult(state, 'INVALID_PAYLOAD', 'Lựa chọn nghỉ ngơi không hợp lệ.');
@@ -245,6 +262,7 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
     );
   }
 
+  const slotsCost = BALANCE.dayCycle.restTimeSlots[optionId];
   const updatedCreator: CreatorState = {
     ...state.creator,
     vitals: patchVitals(state.creator, {
@@ -260,7 +278,7 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
   };
 
   const summaryText = `${option.label}: +${option.energyDelta} Thể lực, +${option.healthDelta} Health, ${option.stressDelta} Stress.`;
-  const nextState = appendLog(
+  const baseState = appendLog(
     {
       ...state,
       actionPointsRemaining: Math.max(0, state.actionPointsRemaining - option.apCost),
@@ -269,16 +287,32 @@ export function performRest(state: RunState, optionId: RestOptionId): ActionResu
     'life',
     summaryText,
   );
+  const slotAdv = advanceTimeSlots(baseState, slotsCost, settleMonthEnd);
+  const nextState = slotAdv.state;
 
   return okResult(nextState, {
     actionType: 'REST',
-    month: state.currentMonth,
-    day: getCurrentDay(state),
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
     summaryText,
+    ...(nextState.isEnded && nextState.summary ? { runEndedSummary: nextState.summary } : {}),
   });
 }
 
-export function performSideGig(state: RunState): ActionResult {
+export function performSideGig(
+  state: RunState,
+  settleMonthEnd?: (monthEndState: RunState) => ActionResult,
+): ActionResult {
+  const counters = getDailyCounters(state);
+  if (counters.sideGigsToday >= BALANCE.dayCycle.maxSideGigsPerDay) {
+    return failResult(
+      state,
+      'DAILY_LIMIT_REACHED',
+      `Chỉ có thể làm thêm Part-time tối đa ${BALANCE.dayCycle.maxSideGigsPerDay} lần/ngày (hãy Đi Ngủ sang ngày mới).`,
+    );
+  }
+
   const staminaCost = BALANCE.dayCycle.sideGigStaminaCost;
   const currentStamina = getStamina(state.creator);
   if (currentStamina < staminaCost) {
@@ -302,24 +336,82 @@ export function performSideGig(state: RunState): ActionResult {
     },
   };
 
-  const summaryText = `${SIDE_GIG.label}: +${SIDE_GIG.payout} tiền mặt (-${staminaCost} Thể lực, +${stressGain} Stress).`;
-  const nextState = appendLog(
+  const summaryText = `${SIDE_GIG.label} (2 buổi): +${SIDE_GIG.payout} tiền mặt (-${staminaCost} Thể lực, +${stressGain} Stress).`;
+  const baseState = appendLog(
     {
       ...state,
       actionPointsRemaining: Math.max(0, state.actionPointsRemaining - SIDE_GIG.apCost),
+      dailyCounters: {
+        ...counters,
+        sideGigsToday: counters.sideGigsToday + 1,
+      },
       creator: updatedCreator,
     },
     'finance',
     summaryText,
   );
+  const slotAdv = advanceTimeSlots(baseState, BALANCE.dayCycle.sideGigTimeSlots, settleMonthEnd);
+  const nextState = slotAdv.state;
 
   return okResult(nextState, {
     actionType: 'SIDE_GIG',
-    month: state.currentMonth,
-    day: getCurrentDay(state),
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
+    summaryText,
+    ...(nextState.isEnded && nextState.summary ? { runEndedSummary: nextState.summary } : {}),
+  });
+}
+
+/**
+ * Sprint 2B 3D-room micro-interaction: tidies scattered coffee cups / draft notes.
+ * Free (`0` cash, `0` time slots), limited to 1 time per day, grants `-6 Stress`.
+ */
+export function tidyRoomClutter(state: RunState): ActionResult {
+  if (state.isEnded) {
+    return failResult(state, 'RUN_ALREADY_ENDED', 'Kiếp chơi này đã kết thúc.');
+  }
+  const counters = getDailyCounters(state);
+  if (counters.roomTidiedToday) {
+    return failResult(
+      state,
+      'DAILY_LIMIT_REACHED',
+      'Bạn đã dọn dẹp phòng hôm nay rồi (đặt lại khi ngủ sang ngày mới).',
+    );
+  }
+
+  const relief = BALANCE.dayCycle.tidyRoomStressRelief;
+  const updatedCreator: CreatorState = {
+    ...state.creator,
+    vitals: patchVitals(state.creator, {
+      stressDelta: -relief,
+    }),
+  };
+
+  const summaryText = `🧹 Dọn gọn ly cà phê & giấy nháp trong phòng: -${relief} Stress (miễn phí).`;
+  const nextState = appendLog(
+    {
+      ...state,
+      dailyCounters: {
+        ...counters,
+        roomTidiedToday: true,
+      },
+      creator: updatedCreator,
+    },
+    'life',
+    summaryText,
+  );
+
+  return okResult(nextState, {
+    actionType: 'TIDY_ROOM',
+    month: nextState.currentMonth,
+    day: getCurrentDay(nextState),
+    timeSlot: getTimeSlot(nextState),
     summaryText,
   });
 }
+
+export const performTidyRoom = tidyRoomClutter;
 
 /**
  * Applies end-of-month upkeep, relationship neglect decay and job/family stress pressures

@@ -1,5 +1,4 @@
 import type {
-  CharacterLook,
   DailyCounters,
   GameCatalog,
   GameEngineApi,
@@ -13,11 +12,24 @@ import { BALANCE, DEFAULT_GAME_CONFIG } from './config';
 import { POLYOMINO_TEMPLATES } from './data/blocks';
 import { FILMING_INCIDENTS } from './data/cardsAndEvents';
 import { GAME_CATALOG } from './data/catalog';
+import {
+  COSMETIC_CATALOG,
+  DEFAULT_CHARACTER_LOOK,
+  STARTER_COSMETIC_IDS,
+  createDefaultWardrobeAndDecorState,
+  findCatalogItem,
+  getCatalogItemsByCategory,
+} from './data/cosmetics';
+import { FILMING_SESSIONS, getFilmingSessionConfig } from './data/filmingSessions';
 import { REST_OPTIONS, SIDE_GIG } from './data/lifeSim';
-import { MEALS } from './data/meals';
+import { MEALS, QUICK_SNACK_MEAL_IDS, isQuickSnackMeal } from './data/meals';
 import { getNiche } from './data/niches';
 import { createNewRun } from './engine/createRun';
-import { getEnvironmentSleepStaminaBonus } from './engine/dayCycle';
+import {
+  getEnvironmentSleepStaminaBonus,
+  getMonthMilestones,
+  getMonthTimeline,
+} from './engine/dayCycle';
 import {
   autoPackBlocks,
   canPlaceBlock,
@@ -44,7 +56,7 @@ import {
   getUnlockedNiches,
   purchaseMetaUpgrade,
 } from './engine/legacySystem';
-import { getFamilyLoanAmount } from './engine/lifeSim';
+import { getFamilyLoanAmount, performTidyRoom, tidyRoomClutter } from './engine/lifeSim';
 import {
   calculateSupplyCost,
   getDefaultContextForNiche,
@@ -57,30 +69,80 @@ import {
   getMatchingFilmingIncidents,
   scoreContextMiniGame,
 } from './engine/sourceLibrary';
-import { clamp, clampStat, clampVitals } from './engine/stateHelpers';
+import {
+  TIME_SLOT_LABELS,
+  TIME_SLOT_ORDER,
+  clamp,
+  clampStat,
+  clampVitals,
+  createDefaultDailyCounters,
+} from './engine/stateHelpers';
 import { dispatchAction, sleepNextDay } from './engine/turnResolver';
 import { getEffectiveCourseCost, getEffectiveEquipmentCost } from './engine/upgradeSystem';
+import {
+  buyCatalogItem,
+  equipLookItem,
+  equipRoomItem,
+  isLegacyRequirementMet,
+  performBuyCosmeticItem,
+  performSetAvatarSnapshot,
+  performSwitchRoom,
+  performUpdateCharacterLook,
+  performUpdateRoomDecor,
+} from './engine/wardrobeSystem';
+import {
+  ROOM_CONFIGS,
+  ROOM_GRID_SIZE,
+  getRoomAtmosphere,
+  getRoomConfig,
+  type RoomAtmosphere,
+  type RoomClutterLevel,
+  type RoomConfig,
+  type RoomDoorDefinition,
+  type RoomLightingState,
+  type RoomNotificationBadge,
+  type RoomPopupAction,
+  type RoomPopupMenuId,
+  type RoomSlotDefinition,
+  type RoomTrophyItem,
+} from './roomConfig';
 
 export {
   BALANCE,
+  COSMETIC_CATALOG,
+  DEFAULT_CHARACTER_LOOK,
   DEFAULT_GAME_CONFIG,
   FILMING_CONTEXT_DEFINITIONS,
   FILMING_INCIDENTS,
+  FILMING_SESSIONS,
   MEALS,
   POLYOMINO_TEMPLATES,
+  QUICK_SNACK_MEAL_IDS,
   REST_OPTIONS,
+  ROOM_CONFIGS,
+  ROOM_GRID_SIZE,
   SIDE_GIG,
+  STARTER_COSMETIC_IDS,
+  TIME_SLOT_LABELS,
+  TIME_SLOT_ORDER,
   autoPackBlocks,
   buildRunSummary,
+  buyCatalogItem,
   calculateSupplyCost,
   canPlaceBlock,
   commitRunToMeta,
   computeLegacyBreakdown,
+  createDefaultDailyCounters,
+  createDefaultWardrobeAndDecorState,
   createEditGridState,
   createInitialMetaState,
   createNewRun,
   dispatchAction,
+  equipLookItem,
+  equipRoomItem,
   evaluateAdjacencyBonuses,
+  findCatalogItem,
+  getCatalogItemsByCategory,
   getDefaultContextForNiche,
   getEditGridSize,
   getEditGridSizeForScope,
@@ -88,14 +150,27 @@ export {
   getEffectiveEquipmentCost,
   getEnvironmentSleepStaminaBonus,
   getFamilyLoanAmount,
+  getFilmingSessionConfig,
   getMasteredNiches,
   getMatchingFilmingIncidents,
   getMetaUpgradeCost,
+  getMonthMilestones,
+  getMonthTimeline,
   getOccupancyMatrix,
   getProductionApCost,
   getProductionStaminaCost,
+  getRoomAtmosphere,
+  getRoomConfig,
   getUnlockedNiches,
+  isLegacyRequirementMet,
+  isQuickSnackMeal,
   normalizeBlockShape,
+  performBuyCosmeticItem,
+  performSetAvatarSnapshot,
+  performSwitchRoom,
+  performTidyRoom,
+  performUpdateCharacterLook,
+  performUpdateRoomDecor,
   placeBlockOnGrid,
   purchaseMetaUpgrade,
   removeBlockFromGrid,
@@ -105,7 +180,20 @@ export {
   scoreContextMiniGame,
   scoreEditGrid,
   sleepNextDay,
+  tidyRoomClutter,
   validateContentDraft,
+};
+export type {
+  RoomAtmosphere,
+  RoomClutterLevel,
+  RoomConfig,
+  RoomDoorDefinition,
+  RoomLightingState,
+  RoomNotificationBadge,
+  RoomPopupAction,
+  RoomPopupMenuId,
+  RoomSlotDefinition,
+  RoomTrophyItem,
 };
 export { createRng, normalizeSeed, withRng, type SeededRng } from './rng';
 
@@ -146,80 +234,10 @@ function safeFinite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-const TIME_SLOT_ORDER: ReadonlyArray<TimeSlot> = ['morning', 'noon', 'afternoon', 'night'];
-
-export const DEFAULT_CHARACTER_LOOK: CharacterLook = {
-  skinColor: '#F3C9A5',
-  hairId: 'hair_short_neat',
-  hairColor: '#2B2420',
-  eyebrowId: 'brow_natural',
-  eyeId: 'eye_warm_round',
-  noseId: 'nose_soft',
-  mouthId: 'mouth_smile',
-  outfitId: 'outfit_hoodie_casual',
-  outfitColor: '#2E7CC8',
-  accessoryId: 'acc_none',
-};
-
-export function createDefaultWardrobeAndDecorState(): WardrobeAndDecorState {
-  return {
-    ownedIds: [
-      'hair_short_neat',
-      'brow_natural',
-      'eye_warm_round',
-      'nose_soft',
-      'mouth_smile',
-      'outfit_hoodie_casual',
-      'acc_none',
-      'furn_desk_basic',
-      'furn_tripod_basic',
-      'furn_sofa_basic',
-      'furn_kitchen_basic',
-    ],
-    activeLook: DEFAULT_CHARACTER_LOOK,
-    roomLayouts: {
-      studio: {
-        roomId: 'studio',
-        wallColor: '#F4EDE2',
-        floorColor: '#C99B6B',
-        slots: {
-          desk: { slotId: 'desk', itemId: 'furn_desk_basic' },
-          tripod: { slotId: 'tripod', itemId: 'furn_tripod_basic' },
-        },
-      },
-      living: {
-        roomId: 'living',
-        wallColor: '#F6F1E7',
-        floorColor: '#CFA57A',
-        slots: {
-          sofa: { slotId: 'sofa', itemId: 'furn_sofa_basic' },
-        },
-      },
-      kitchen: {
-        roomId: 'kitchen',
-        wallColor: '#F2EFE9',
-        floorColor: '#D6C7B2',
-        slots: {
-          counter: { slotId: 'counter', itemId: 'furn_kitchen_basic' },
-        },
-      },
-    },
-    currentRoomId: 'studio',
-  };
-}
-
-export function createDefaultDailyCounters(): DailyCounters {
-  return {
-    sideGigsToday: 0,
-    quickSnacksToday: 0,
-    roomTidiedToday: false,
-  };
-}
-
 /**
- * Safely migrates a Sprint 1 or Sprint 2A saved `RunState` to include all latest defaults
- * (stamina, hunger, foodInventory, sourceLibrary, 4 time slots, dailyCounters, wardrobeAndDecor)
- * without losing player progress, RNG state, or channel metrics.
+ * Safely migrates a Sprint 1 or Sprint 2A saved `RunState` to include all Sprint 2B defaults
+ * (stamina, hunger, foodInventory, 16-slot sourceLibrary, 4 time slots, dailyCounters,
+ * activeFilmingBatch, wardrobeAndDecor) without losing player progress, RNG state, or channel metrics.
  */
 export function migrateRunState(raw: unknown): RunState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -257,11 +275,12 @@ export function migrateRunState(raw: unknown): RunState | null {
   };
 
   const defaultWardrobe = createDefaultWardrobeAndDecorState();
+  const mergedOwnedIds = candidate.wardrobeAndDecor && Array.isArray(candidate.wardrobeAndDecor.ownedIds)
+    ? Array.from(new Set([...STARTER_COSMETIC_IDS, ...candidate.wardrobeAndDecor.ownedIds]))
+    : defaultWardrobe.ownedIds;
   const safeWardrobe: WardrobeAndDecorState = candidate.wardrobeAndDecor
     ? {
-        ownedIds: Array.isArray(candidate.wardrobeAndDecor.ownedIds)
-          ? candidate.wardrobeAndDecor.ownedIds
-          : defaultWardrobe.ownedIds,
+        ownedIds: mergedOwnedIds,
         activeLook: {
           ...defaultWardrobe.activeLook,
           ...(candidate.wardrobeAndDecor.activeLook ?? {}),
@@ -395,4 +414,5 @@ export const gameEngine: GameEngineApi = {
   formatCareerDate,
   getRecommendedNiches,
   migrateRunState,
+  getMonthMilestones,
 };

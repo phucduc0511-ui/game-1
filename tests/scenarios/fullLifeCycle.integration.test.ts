@@ -252,8 +252,10 @@ describe('QA Integration: Full Single-Life Loop & Roguelite Legacy Inheritance',
           run = assertOk(run, { type: 'REST', payload: { option: 'basic_rest' } });
         } else if (run.creator.relationships.family < 75 && run.creator.finances.cash >= 20) {
           run = assertOk(run, { type: 'SOCIALIZE', payload: { relationship: 'family' } });
-        } else {
+        } else if ((run.dailyCounters?.sideGigsToday ?? 0) < 1) {
           run = assertOk(run, { type: 'SIDE_GIG' });
+        } else {
+          run = assertOk(run, { type: 'REST', payload: { option: 'basic_rest' } });
         }
       }
 

@@ -3,12 +3,37 @@ import type {
   ActionResult,
   CreatorState,
   CreatorVitals,
+  DailyCounters,
   MonthlyLogEntry,
   MonthlyLogKind,
   RunState,
+  TimeSlot,
+  TimeSlotIndex,
   TurnReport,
 } from '@game-types/index';
 import { BALANCE } from '../config';
+
+export const TIME_SLOT_ORDER: readonly [TimeSlot, TimeSlot, TimeSlot, TimeSlot] = [
+  'morning',
+  'noon',
+  'afternoon',
+  'night',
+];
+
+export const TIME_SLOT_LABELS: Readonly<Record<TimeSlot, string>> = {
+  morning: 'Sáng',
+  noon: 'Trưa',
+  afternoon: 'Chiều',
+  night: 'Tối',
+};
+
+export function createDefaultDailyCounters(): DailyCounters {
+  return {
+    sideGigsToday: 0,
+    quickSnacksToday: 0,
+    roomTidiedToday: false,
+  };
+}
 
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -47,9 +72,37 @@ export function getCurrentDay(state: RunState): number {
   return 1;
 }
 
+export function getTimeSlotIndex(state: RunState): TimeSlotIndex {
+  if (typeof state.timeSlotIndex === 'number' && Number.isFinite(state.timeSlotIndex)) {
+    return clamp(Math.floor(state.timeSlotIndex), 0, 3) as TimeSlotIndex;
+  }
+  if (state.timeSlot) {
+    const idx = TIME_SLOT_ORDER.indexOf(state.timeSlot);
+    if (idx >= 0) return idx as TimeSlotIndex;
+  }
+  return 0;
+}
+
+export function getTimeSlot(state: RunState): TimeSlot {
+  return TIME_SLOT_ORDER[getTimeSlotIndex(state)];
+}
+
+export function getDailyCounters(state: RunState): DailyCounters {
+  const c = state.dailyCounters;
+  if (!c) return createDefaultDailyCounters();
+  return {
+    sideGigsToday: Math.max(0, Math.floor(Number.isFinite(c.sideGigsToday) ? c.sideGigsToday : 0)),
+    quickSnacksToday: Math.max(
+      0,
+      Math.floor(Number.isFinite(c.quickSnacksToday) ? c.quickSnacksToday : 0),
+    ),
+    roomTidiedToday: Boolean(c.roomTidiedToday),
+  };
+}
+
 /**
  * Clamps all vitals to 0..100 and keeps `energy` and `stamina` synchronized
- * so both Sprint 1 and Sprint 2A consumers see consistent values.
+ * so both Sprint 1 and Sprint 2A/2B consumers see consistent values.
  */
 export function clampVitals(vitals: CreatorVitals): CreatorVitals {
   const resolvedStamina = clampStat(
@@ -129,6 +182,7 @@ export function createLogEntry(
     id: customId ?? `log-m${state.currentMonth}-${nextLogSequence(state.logs)}`,
     month: state.currentMonth,
     day: getCurrentDay(state),
+    timeSlot: getTimeSlot(state),
     kind,
     message,
   };

@@ -8,13 +8,14 @@ import type {
   RunState,
 } from '@game-types/index';
 import { BALANCE, DEFAULT_GAME_CONFIG } from '../config';
+import { createDefaultWardrobeAndDecorState } from '../data/cosmetics';
 import { BACKGROUND_STARTING_STRESS, getBackground } from '../data/lifeSim';
 import { META_EFFECTS } from '../data/metaUpgrades';
 import { ALL_TALENT_IDS, NICHES, TREND_TOPICS } from '../data/niches';
 import { getEnvironment } from '../data/upgrades';
 import { createRng, normalizeSeed } from '../rng';
 import { getUnlockedNiches } from './legacySystem';
-import { clampStat } from './stateHelpers';
+import { clampStat, createDefaultDailyCounters } from './stateHelpers';
 
 /**
  * Initializes a brand-new Sprint 2A career run (5 years × 28 days, stamina + hunger,
@@ -96,15 +97,20 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
   const startingStamina = clampStat(100 - (bg.reservedStaminaPerDay ?? 0));
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     runNumber: metaState.totalRunsCompleted + 1,
     seed,
     rngState: rng.getState(),
     currentMonth: 1,
     currentDay: 1,
+    timeSlot: 'morning',
+    timeSlotIndex: 0,
+    dailyCounters: createDefaultDailyCounters(),
     actionPointsRemaining,
     unlockedNiches,
     sourceLibrary: [],
+    activeFilmingBatch: null,
+    wardrobeAndDecor: createDefaultWardrobeAndDecorState(),
     creator: {
       name: creatorName,
       background: options.background,
@@ -194,6 +200,7 @@ export function createNewRun(metaState: MetaSaveState, options: NewRunOptions): 
         id: 'init-1',
         month: 1,
         day: 1,
+        timeSlot: 'morning',
         kind: 'system',
         message: `${creatorName} bắt đầu hành trình Content Creator 5 năm (${bg.name} · Ngành ${startingNiche}).`,
       },
