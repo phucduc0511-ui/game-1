@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { canPlaceBlock as coreCanPlaceBlock, gameEngine } from '@core/index';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buyCatalogItem as coreBuyCatalogItem,
+  canPlaceBlock as coreCanPlaceBlock,
+  gameEngine,
+} from '@core/index';
 import type {
   ActionResult,
   ContentPerformanceResult,
@@ -66,7 +70,11 @@ export interface UseGameEngineReturn {
   readonly startNewRun: (options: NewRunOptions) => void;
   readonly continueRun: () => void;
   readonly navigateTo: (screen: AppScreenId) => void;
-  readonly dispatch: (action: GameAction) => ActionResult | null;
+  readonly dispatch: (
+    action: GameAction,
+    options?: { readonly silent?: boolean },
+  ) => ActionResult | null;
+  readonly buyCosmeticItem: (itemId: string) => ActionResult | null;
   readonly scoreGrid: (grid: EditGridState) => EditGridScoreBreakdown;
   readonly canPlaceBlock: (
     grid: EditGridState,
@@ -85,6 +93,9 @@ export function useGameEngine(): UseGameEngineReturn {
 
   const [metaState, setMetaState] = useState<MetaSaveState>(() => loadStoredMeta());
   const [runState, setRunState] = useState<RunState | null>(() => loadStoredRun());
+  const runStateRef = useRef<RunState | null>(runState);
+  runStateRef.current = runState;
+
   const [activeScreen, setActiveScreen] = useState<AppScreenId>(() => {
     const existing = loadStoredRun();
     if (!existing) return 'main_menu';
@@ -126,6 +137,7 @@ export function useGameEngine(): UseGameEngineReturn {
     (options: NewRunOptions) => {
       const seed = options.seed ?? Math.floor(Date.now() % 1_000_000) + 1;
       const newRun = gameEngine.createNewRun(metaState, { ...options, seed });
+      runStateRef.current = newRun;
       setRunState(newRun);
       setLatestPublishedClip(null);
       setToastMessage({
@@ -138,40 +150,62 @@ export function useGameEngine(): UseGameEngineReturn {
   );
 
   const continueRun = useCallback(() => {
-    if (!runState) return;
-    setActiveScreen(runState.isEnded ? 'end_of_run' : 'dashboard');
-  }, [runState]);
+    if (!runStateRef.current) return;
+    setActiveScreen(runStateRef.current.isEnded ? 'end_of_run' : 'dashboard');
+  }, []);
 
   const navigateTo = useCallback((screen: AppScreenId) => {
     setActiveScreen(screen);
   }, []);
 
-  const handleTurnReport = useCallback((report: TurnReport) => {
+  const handleTurnReport = useCallback((report: TurnReport, silent = false) => {
     if (report.contentResult) {
       setLatestPublishedClip(report.contentResult);
     }
-    if (report.summaryText) {
+    if (!silent && report.summaryText) {
       setToastMessage({ kind: 'info', text: report.summaryText });
     }
   }, []);
 
   const dispatch = useCallback(
-    (action: GameAction): ActionResult | null => {
-      if (!runState) return null;
-      const result = gameEngine.dispatchAction(runState, action);
+    (
+      action: GameAction,
+      options?: { readonly silent?: boolean },
+    ): ActionResult | null => {
+      const current = runStateRef.current;
+      if (!current) return null;
+      const result = gameEngine.dispatchAction(current, action);
 
       if (result.ok) {
+        runStateRef.current = result.state;
         setRunState(result.state);
-        handleTurnReport(result.report);
+        handleTurnReport(result.report, options?.silent);
         if (result.state.isEnded) {
           setActiveScreen('end_of_run');
         }
+      } else if (!options?.silent) {
+        setToastMessage({ kind: 'error', text: result.message });
+      }
+      return result;
+    },
+    [handleTurnReport],
+  );
+
+  const buyCosmeticItem = useCallback(
+    (itemId: string): ActionResult | null => {
+      const current = runStateRef.current;
+      if (!current) return null;
+      const result = coreBuyCatalogItem(current, itemId, metaState);
+      if (result.ok) {
+        runStateRef.current = result.state;
+        setRunState(result.state);
+        handleTurnReport(result.report);
       } else {
         setToastMessage({ kind: 'error', text: result.message });
       }
       return result;
     },
-    [handleTurnReport, runState],
+    [handleTurnReport, metaState],
   );
 
   const scoreGrid = useCallback(
@@ -206,13 +240,15 @@ export function useGameEngine(): UseGameEngineReturn {
   );
 
   const finishEndedRunToShop = useCallback(() => {
-    if (runState && runState.isEnded) {
-      const nextMeta = gameEngine.commitRunToMeta(metaState, runState);
+    const current = runStateRef.current;
+    if (current && current.isEnded) {
+      const nextMeta = gameEngine.commitRunToMeta(metaState, current);
       setMetaState(nextMeta);
+      runStateRef.current = null;
       setRunState(null);
     }
     setActiveScreen('legacy_shop');
-  }, [metaState, runState]);
+  }, [metaState]);
 
   const dismissPublishedClip = useCallback(() => {
     setLatestPublishedClip(null);
@@ -234,6 +270,7 @@ export function useGameEngine(): UseGameEngineReturn {
     continueRun,
     navigateTo,
     dispatch,
+    buyCosmeticItem,
     scoreGrid,
     canPlaceBlock,
     getUpgradeCost,

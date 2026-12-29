@@ -234,7 +234,10 @@ interface TopRightMinimapHudProps {
   readonly runState: RunState;
   readonly metaState?: MetaSaveState;
   readonly renderMode: HouseRenderMode;
+  readonly decorMode?: boolean;
   readonly onChangeRenderMode: (mode: HouseRenderMode) => void;
+  readonly onOpenWardrobe: () => void;
+  readonly onToggleDecorMode: () => void;
   readonly onSwitchRoom: (roomId: RoomId) => void;
   readonly onOpenOutdoorTrip: () => void;
   readonly onBackToMenu: () => void;
@@ -252,14 +255,17 @@ const MINIMAP_ROOMS: ReadonlyArray<{
 
 /**
  * Top-Right Landscape HUD Cluster:
- * - Quick `2D | 3D` view switcher + Menu button
+ * - Quick Wardrobe 360°, Room Decor Mode, `2D | 3D` view switcher + Menu button
  * - Compact 3-Room Interactive Minimap with player dot, event/booking notification dots, and 1-tap room switch
  */
 export function TopRightMinimapHud({
   runState,
   metaState,
   renderMode,
+  decorMode = false,
   onChangeRenderMode,
+  onOpenWardrobe,
+  onToggleDecorMode,
   onSwitchRoom,
   onOpenOutdoorTrip,
   onBackToMenu,
@@ -273,8 +279,32 @@ export function TopRightMinimapHud({
 
   return (
     <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-      {/* Top Row: 2D | 3D Switcher + Menu */}
-      <div className="flex items-center gap-1.5">
+      {/* Top Row: Wardrobe + Decor + 2D | 3D Switcher + Menu */}
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <button
+          type="button"
+          id="btn-hud-wardrobe"
+          onClick={onOpenWardrobe}
+          className="rounded-xl border-2 border-[#2E1E16]/15 bg-white/94 px-2 py-1 text-[10px] font-extrabold text-[#1A2B3C] shadow-sm backdrop-blur-md transition hover:border-[#2F7D95] hover:bg-[#EAF4F8]"
+          title="Mở Phòng Thử Đồ 360° & Cửa Hàng Tủ Đồ"
+        >
+          👕 Tủ đồ
+        </button>
+
+        <button
+          type="button"
+          id="btn-hud-room-decor"
+          onClick={onToggleDecorMode}
+          className={`rounded-xl border-2 px-2 py-1 text-[10px] font-extrabold shadow-sm backdrop-blur-md transition ${
+            decorMode
+              ? 'border-[#2E1E16] bg-[#46B94E] text-white'
+              : 'border-[#2E1E16]/15 bg-white/94 text-[#1A2B3C] hover:border-[#D89B62] hover:bg-[#FCF5EC]'
+          }`}
+          title="Bật chế độ Trang Trí & Nâng Cấp Phòng 3D"
+        >
+          🎨 Trang trí
+        </button>
+
         <div className="inline-flex rounded-full border-2 border-[#2E1E16]/15 bg-white/94 p-0.5 shadow-sm backdrop-blur-md">
           <button
             type="button"

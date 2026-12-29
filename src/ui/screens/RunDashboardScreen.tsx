@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BALANCE, type RoomPopupAction } from '@core/index';
+import { useEffect, useRef, useState } from 'react';
+import { BALANCE, DEFAULT_CHARACTER_LOOK, type RoomPopupAction } from '@core/index';
 import type {
   ActionResult,
   ContentPerformanceResult,
@@ -45,6 +45,9 @@ import {
 } from '@ui/components/StatusHud';
 import { UpgradeShopModal, type UpgradeShopTab } from '@ui/components/UpgradeShopModal';
 import { Room3DScene } from '@ui/scene3d/Room3DScene';
+import { RoomDecorPanel } from '@ui/scene3d/RoomDecorPanel';
+import { WardrobeModal } from '@ui/scene3d/WardrobeModal';
+import { captureCharacterAvatarSnapshot } from '@ui/scene3d/avatarSnapshot';
 
 type ActiveModalSheet =
   | null
@@ -56,14 +59,19 @@ type ActiveModalSheet =
   | 'upgrade_equipment'
   | 'upgrade_courses'
   | 'upgrade_environment'
-  | 'channel_logs';
+  | 'channel_logs'
+  | 'wardrobe';
 
 interface RunDashboardScreenProps {
   readonly runState: RunState;
   readonly metaState: MetaSaveState;
   readonly catalog: GameCatalog;
   readonly latestPublishedClip: ContentPerformanceResult | null;
-  readonly onDispatch: (action: GameAction) => ActionResult | null | void;
+  readonly onDispatch: (
+    action: GameAction,
+    options?: { readonly silent?: boolean },
+  ) => ActionResult | null | void;
+  readonly onBuyCosmetic: (itemId: string) => ActionResult | null;
   readonly scoreGrid: (grid: EditGridState) => EditGridScoreBreakdown;
   readonly canPlaceBlock: (
     grid: EditGridState,
@@ -80,6 +88,7 @@ export function RunDashboardScreen({
   catalog,
   latestPublishedClip,
   onDispatch,
+  onBuyCosmetic,
   scoreGrid,
   canPlaceBlock,
   onDismissPublishedClip,
@@ -88,6 +97,8 @@ export function RunDashboardScreen({
   const [renderMode, setRenderMode] = useState<HouseRenderMode>('3d');
   const [viewMode2D, setViewMode2D] = useState<StageViewMode>('dollhouse');
   const [openSheet, setOpenSheet] = useState<ActiveModalSheet>(null);
+  const [decorMode, setDecorMode] = useState(false);
+  const [selectedDecorSlotId, setSelectedDecorSlotId] = useState<string | null>(null);
   const [filmingInitialContext, setFilmingInitialContext] = useState<FilmingContext | undefined>(
     undefined,
   );
@@ -105,6 +116,23 @@ export function RunDashboardScreen({
     return () => window.removeEventListener('resize', checkOrientation);
   }, []);
 
+  // Automatically capture a crisp close-up 3D HUD Avatar when initializing a new run (if missing)
+  const autoCapturedRunRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (runState.wardrobeAndDecor?.avatarDataUrl) return;
+    if (autoCapturedRunRef.current === runState.runNumber) return;
+    autoCapturedRunRef.current = runState.runNumber;
+
+    const look = runState.wardrobeAndDecor?.activeLook ?? DEFAULT_CHARACTER_LOOK;
+    const snapshot = captureCharacterAvatarSnapshot(look, 160);
+    if (snapshot) {
+      onDispatch(
+        { type: 'SET_AVATAR_SNAPSHOT', payload: { avatarDataUrl: snapshot } },
+        { silent: true },
+      );
+    }
+  }, [onDispatch, runState.runNumber, runState.wardrobeAndDecor]);
+
   const currentEnvironment = catalog.environments.find(
     (e) => e.tier === runState.creator.environmentTier,
   );
@@ -116,8 +144,32 @@ export function RunDashboardScreen({
   const isNightSlot = (runState.timeSlot ?? 'morning') === 'night';
 
   const openFilmingWithContext = (ctx?: FilmingContext) => {
+    setDecorMode(false);
     setFilmingInitialContext(ctx);
     setOpenSheet('source_filming');
+  };
+
+  const openDecorModeWithSlot = (slotId?: string) => {
+    setOpenSheet(null);
+    setRenderMode('3d');
+    setDecorMode(true);
+    if (slotId) setSelectedDecorSlotId(slotId);
+  };
+
+  const handleToggleDecorMode = () => {
+    setDecorMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setOpenSheet(null);
+        setRenderMode('3d');
+      }
+      return next;
+    });
+  };
+
+  const handleOpenWardrobe = () => {
+    setDecorMode(false);
+    setOpenSheet('wardrobe');
   };
 
   const handleHotspot2D = (hotspot: HotspotActionId) => {
@@ -154,10 +206,23 @@ export function RunDashboardScreen({
       case 'TAKE_COURSE':
         setOpenSheet('upgrade_courses');
         break;
-      case 'OPEN_DECOR_SHOP':
       case 'OPEN_WARDROBE':
-        setOpenSheet('upgrade_environment');
+        handleOpenWardrobe();
         break;
+      case 'OPEN_DECOR_SHOP': {
+        const inferredSlot =
+          action.id === 'open_decor'
+            ? 'tripod'
+            : action.id === 'decor_studio'
+              ? 'wall_decor'
+              : action.id === 'decor_living'
+                ? 'living_decor'
+                : action.id === 'decor_kitchen'
+                  ? 'kitchen_decor'
+                  : undefined;
+        openDecorModeWithSlot(inferredSlot);
+        break;
+      }
       case 'EAT_MEAL':
       case 'BUY_MEAL':
         setOpenSheet('meal_menu');
@@ -194,6 +259,9 @@ export function RunDashboardScreen({
           <Room3DScene
             runState={runState}
             metaState={metaState}
+            decorMode={decorMode}
+            selectedDecorSlotId={selectedDecorSlotId}
+            onSelectDecorSlot={setSelectedDecorSlotId}
             onRoomAction={(act) => handle3DRoomAction(act)}
             onSwitchRoom={handleSwitchRoom}
             onOpenOutdoorTrip={() => openFilmingWithContext('outdoor_trip')}
@@ -214,7 +282,7 @@ export function RunDashboardScreen({
       </div>
 
       {/* Compact Portrait Rotate-to-Landscape Reminder Banner */}
-      {isPortraitMobile && !dismissPortraitHint && (
+      {isPortraitMobile && !dismissPortraitHint && !decorMode && (
         <div className="pointer-events-none fixed left-1/2 top-1.5 z-30 w-[92%] max-w-[360px] -translate-x-1/2">
           <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-full border border-[#E2BA91] bg-[#FFF8EB]/95 px-3 py-1 text-[10px] font-extrabold text-[#9A5B1A] shadow-sm">
             <span>📱 Xoay ngang màn hình để ngắm trọn nhà 3D rộng hơn!</span>
@@ -231,7 +299,7 @@ export function RunDashboardScreen({
 
       {/* 4-Corner Landscape HUD Overlay (pointer-events-none container leaves >80% 3D stage clickable) */}
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-2 sm:p-3">
-        {/* Top Row: Top-Left Sun/Moon Clock + 28-Day Milestones | Top-Right 3-Room Minimap + 2D|3D Toggle */}
+        {/* Top Row: Top-Left Sun/Moon Clock + 28-Day Milestones | Top-Right Wardrobe/Decor/Minimap */}
         <div className="flex items-start justify-between gap-2">
           <TopLeftClockTimelineHud
             runState={runState}
@@ -240,15 +308,23 @@ export function RunDashboardScreen({
             onOpenMealModal={() => setOpenSheet('meal_menu')}
           />
 
-          <TopRightMinimapHud
-            runState={runState}
-            metaState={metaState}
-            renderMode={renderMode}
-            onChangeRenderMode={setRenderMode}
-            onSwitchRoom={handleSwitchRoom}
-            onOpenOutdoorTrip={() => openFilmingWithContext('outdoor_trip')}
-            onBackToMenu={onBackToMenu}
-          />
+          {!decorMode && (
+            <TopRightMinimapHud
+              runState={runState}
+              metaState={metaState}
+              renderMode={renderMode}
+              decorMode={decorMode}
+              onChangeRenderMode={(mode) => {
+                if (mode === '2d') setDecorMode(false);
+                setRenderMode(mode);
+              }}
+              onOpenWardrobe={handleOpenWardrobe}
+              onToggleDecorMode={handleToggleDecorMode}
+              onSwitchRoom={handleSwitchRoom}
+              onOpenOutdoorTrip={() => openFilmingWithContext('outdoor_trip')}
+              onBackToMenu={onBackToMenu}
+            />
+          )}
         </div>
 
         {/* Bottom Row: Bottom-Left Avatar & 4 Need Bars | Bottom-Right Compact Sims Dock + Sleep CTA */}
@@ -260,64 +336,92 @@ export function RunDashboardScreen({
             onOpenMealModal={() => setOpenSheet('meal_menu')}
           />
 
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 px-2.5 py-1.5 shadow-md backdrop-blur-md">
-            <DockCircleButton
-              id="dock-btn-social"
-              iconKind="social"
-              label="Đời sống"
-              bg="#2F7D95"
-              onClick={() => setOpenSheet('life_social')}
-            />
-            <DockCircleButton
-              id="dock-btn-storage"
-              iconKind="storage"
-              label="Ổ cứng"
-              bg="#1D72C8"
-              badge={sourceCount > 0 ? String(sourceCount) : undefined}
-              onClick={() => setOpenSheet('source_library')}
-            />
-            <DockCircleButton
-              id="dock-btn-produce"
-              iconKind="produce"
-              label="Quay Gộp"
-              bg="#46B94E"
-              hero
-              badge={runState.activeFilmingBatch ? 'REC' : undefined}
-              onClick={() => openFilmingWithContext(undefined)}
-            />
-            <DockCircleButton
-              id="dock-btn-shop"
-              iconKind="shop"
-              label="Nâng cấp"
-              bg="#D89B62"
-              onClick={() => setOpenSheet('upgrade_equipment')}
-            />
-            <DockCircleButton
-              id="dock-btn-logs"
-              iconKind="log"
-              label="Kênh"
-              bg="#4B6B8A"
-              onClick={() => setOpenSheet('channel_logs')}
-            />
+          {!decorMode && (
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 px-2.5 py-1.5 shadow-md backdrop-blur-md">
+              <DockCircleButton
+                id="dock-btn-social"
+                iconKind="social"
+                label="Đời sống"
+                bg="#2F7D95"
+                onClick={() => setOpenSheet('life_social')}
+              />
+              <DockCircleButton
+                id="dock-btn-storage"
+                iconKind="storage"
+                label="Ổ cứng"
+                bg="#1D72C8"
+                badge={sourceCount > 0 ? String(sourceCount) : undefined}
+                onClick={() => setOpenSheet('source_library')}
+              />
+              <DockCircleButton
+                id="dock-btn-produce"
+                iconKind="produce"
+                label="Quay Gộp"
+                bg="#46B94E"
+                hero
+                badge={runState.activeFilmingBatch ? 'REC' : undefined}
+                onClick={() => openFilmingWithContext(undefined)}
+              />
+              <DockCircleButton
+                id="dock-btn-shop"
+                iconKind="shop"
+                label="Nâng cấp"
+                bg="#D89B62"
+                onClick={() => setOpenSheet('upgrade_equipment')}
+              />
+              <DockCircleButton
+                id="dock-btn-logs"
+                iconKind="log"
+                label="Kênh"
+                bg="#4B6B8A"
+                onClick={() => setOpenSheet('channel_logs')}
+              />
 
-            <button
-              type="button"
-              id="btn-sleep-next-day"
-              onClick={() => onDispatch({ type: 'SLEEP_NEXT_DAY' })}
-              className={`${
-                stamina <= 25 || isMonthEndDay || isNightSlot
-                  ? 'sims-btn-green'
-                  : 'sims-btn-blue'
-              } ml-1 shrink-0 rounded-2xl px-2.5 py-2 text-[10.5px] font-extrabold uppercase leading-tight tracking-wide`}
-              title={`Đi ngủ sang Ngày ${isMonthEndDay ? '1 tháng sau (Chốt tháng)' : currentDay + 1}`}
-            >
-              {isMonthEndDay ? 'Chốt Tháng ▶' : '🌙 Đi Ngủ ▶'}
-            </button>
-          </div>
+              <button
+                type="button"
+                id="btn-sleep-next-day"
+                onClick={() => onDispatch({ type: 'SLEEP_NEXT_DAY' })}
+                className={`${
+                  stamina <= 25 || isMonthEndDay || isNightSlot
+                    ? 'sims-btn-green'
+                    : 'sims-btn-blue'
+                } ml-1 shrink-0 rounded-2xl px-2.5 py-2 text-[10.5px] font-extrabold uppercase leading-tight tracking-wide`}
+                title={`Đi ngủ sang Ngày ${isMonthEndDay ? '1 tháng sau (Chốt tháng)' : currentDay + 1}`}
+              >
+                {isMonthEndDay ? 'Chốt Tháng ▶' : '🌙 Đi Ngủ ▶'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
+      {/* Live 3D Room Decor & Upgrade Mode Side Panel */}
+      {decorMode && renderMode === '3d' && (
+        <RoomDecorPanel
+          runState={runState}
+          metaState={metaState}
+          catalog={catalog}
+          selectedSlotId={selectedDecorSlotId}
+          onSelectSlot={setSelectedDecorSlotId}
+          onSwitchRoom={handleSwitchRoom}
+          onDispatch={onDispatch}
+          onBuyCosmetic={onBuyCosmetic}
+          onClose={() => setDecorMode(false)}
+        />
+      )}
+
       {/* Active Sheets */}
+      {openSheet === 'wardrobe' && (
+        <WardrobeModal
+          runState={runState}
+          metaState={metaState}
+          catalog={catalog}
+          onDispatch={onDispatch}
+          onBuyCosmetic={onBuyCosmetic}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
       {openSheet === 'source_filming' && (
         <SourceFilmingModal
           runState={runState}

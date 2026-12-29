@@ -39,6 +39,9 @@ import {
 export interface Room3DSceneProps {
   readonly runState: RunState;
   readonly metaState?: MetaSaveState;
+  readonly decorMode?: boolean;
+  readonly selectedDecorSlotId?: string | null;
+  readonly onSelectDecorSlot?: (slotId: string) => void;
   readonly onRoomAction: (action: RoomPopupAction, sourceLabel: string) => void;
   readonly onSwitchRoom: (roomId: RoomId) => void;
   readonly onOpenOutdoorTrip: () => void;
@@ -164,6 +167,9 @@ function getComicBubbleForAction(action: RoomPopupAction): {
 export function Room3DScene({
   runState,
   metaState,
+  decorMode = false,
+  selectedDecorSlotId = null,
+  onSelectDecorSlot,
   onRoomAction,
   onSwitchRoom,
   onOpenOutdoorTrip,
@@ -204,6 +210,12 @@ export function Room3DScene({
   timeSlotRef.current = timeSlot;
   const decorativeLampRef = useRef<boolean>(decorativeLampOn);
   decorativeLampRef.current = decorativeLampOn;
+  const decorModeRef = useRef<boolean>(decorMode);
+  decorModeRef.current = decorMode;
+  const selectedDecorSlotIdRef = useRef<string | null>(selectedDecorSlotId);
+  selectedDecorSlotIdRef.current = selectedDecorSlotId;
+  const onSelectDecorSlotRef = useRef<((slotId: string) => void) | undefined>(onSelectDecorSlot);
+  onSelectDecorSlotRef.current = onSelectDecorSlot;
   const vitalsRef = useRef(runState.creator.vitals);
   vitalsRef.current = runState.creator.vitals;
   const roomConfigRef = useRef(roomConfig);
@@ -370,10 +382,13 @@ export function Room3DScene({
     spawnFloatingStat,
   ]);
 
-  // Clear popup whenever room changes
+  // Clear popup whenever room changes or decorMode toggles on
   useEffect(() => {
     setSelectedPopup(null);
-  }, [currentRoomId]);
+    if (decorMode && selectionRingRef.current) {
+      selectionRingRef.current.visible = false;
+    }
+  }, [currentRoomId, decorMode]);
 
   // Rebuild Three.js scene cleanly when room, clutter, decor, trophies, or look changes
   const lookKey = JSON.stringify(activeLook);
@@ -479,6 +494,14 @@ export function Room3DScene({
 
     // Populate Interactive Room Furniture from `roomConfig.ts` via `normalizeModelToSlot()`
     const interactiveMap = new Map<string, InteractiveEntry>();
+    const decorPads = new Map<
+      string,
+      {
+        readonly group: THREE.Group;
+        readonly ringMat: THREE.MeshBasicMaterial;
+        readonly fillMat: THREE.MeshBasicMaterial;
+      }
+    >();
     pcScreenMatRef.current = null;
     ringlightMatRef.current = null;
     lampBulbMatsRef.current = [];
@@ -545,6 +568,37 @@ export function Room3DScene({
         bounceTimer: 0,
         wobbleTimer: 0,
       });
+
+      // Build Decor Mode highlight pad for every customizable slot
+      if (slot.slotId !== 'clutter_desk' && slot.slotId !== 'wardrobe') {
+        const padGroup = new THREE.Group();
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: TOON_PALETTE.blue,
+          side: THREE.DoubleSide,
+        });
+        const fillMat = new THREE.MeshBasicMaterial({
+          color: TOON_PALETTE.blue,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.2,
+        });
+        const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.78, 28), ringMat);
+        ringMesh.userData = { interactiveId: entryId, skipOutline: true };
+        const fillMesh = new THREE.Mesh(new THREE.CircleGeometry(0.58, 28), fillMat);
+        fillMesh.userData = { interactiveId: entryId, skipOutline: true };
+
+        padGroup.add(ringMesh);
+        padGroup.add(fillMesh);
+        if (slot.slotId === 'wall_decor') {
+          padGroup.position.set(worldPos.x, 1.55, -3.76);
+        } else {
+          padGroup.rotation.x = -Math.PI / 2;
+          padGroup.position.set(worldPos.x, 0.045, worldPos.z);
+        }
+        padGroup.visible = decorModeRef.current;
+        scene.add(padGroup);
+        decorPads.set(slot.slotId, { group: padGroup, ringMat, fillMat });
+      }
     }
 
     // Room Doors (including Living Room Front Door -> Outdoor Trip)
@@ -708,6 +762,20 @@ export function Room3DScene({
       const entry = interactiveMap.get(hitId);
       if (!entry) return;
 
+      // In Room Decor Mode, clicking a customizable slot (or its pad) selects it immediately
+      if (decorModeRef.current) {
+        if (
+          entry.kind === 'slot' &&
+          entry.slot &&
+          entry.slot.slotId !== 'clutter_desk' &&
+          entry.slot.slotId !== 'wardrobe'
+        ) {
+          entry.bounceTimer = 0.42;
+          onSelectDecorSlotRef.current?.(entry.slot.slotId);
+        }
+        return;
+      }
+
       // Squash & stretch bounce feedback immediately on tap!
       entry.bounceTimer = 0.42;
 
@@ -862,6 +930,22 @@ export function Room3DScene({
         selectionRing.scale.set(s, s, 1);
       }
 
+      // Highlight customizable room slots when Decor Mode is active
+      const isDecorActive = decorModeRef.current;
+      const selectedDecorSlot = selectedDecorSlotIdRef.current;
+      for (const [slotId, pad] of decorPads.entries()) {
+        pad.group.visible = isDecorActive;
+        if (isDecorActive) {
+          const isSelected = slotId === selectedDecorSlot;
+          const targetHex = isSelected ? TOON_PALETTE.green : TOON_PALETTE.blue;
+          pad.ringMat.color.set(targetHex);
+          pad.fillMat.color.set(targetHex);
+          pad.fillMat.opacity = isSelected ? 0.3 : 0.16;
+          const padScale = isSelected ? 1.04 + Math.sin(elapsedSec * 6) * 0.09 : 0.96;
+          pad.group.scale.set(padScale, padScale, 1);
+        }
+      }
+
       // 4. Character A* Walking & >6s Idle Autonomy
       if (cState.waypoints.length > 0) {
         cState.idleSeconds = 0;
@@ -985,6 +1069,11 @@ export function Room3DScene({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       disposeObject3D(scene);
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if already lost
+      }
     };
   }, [
     atmosphere.canTidyClutter,

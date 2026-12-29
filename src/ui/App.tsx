@@ -19,6 +19,7 @@ export function App() {
     continueRun,
     navigateTo,
     dispatch,
+    buyCosmeticItem,
     scoreGrid,
     canPlaceBlock,
     getUpgradeCost,
@@ -71,7 +72,8 @@ export function App() {
           metaState={metaState}
           catalog={catalog}
           latestPublishedClip={latestPublishedClip}
-          onDispatch={(action) => dispatch(action)}
+          onDispatch={(action, options) => dispatch(action, options)}
+          onBuyCosmetic={buyCosmeticItem}
           scoreGrid={scoreGrid}
           canPlaceBlock={canPlaceBlock}
           onDismissPublishedClip={dismissPublishedClip}
