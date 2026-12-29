@@ -82,14 +82,41 @@ export function createInkOutlineMaterial(): THREE.MeshBasicMaterial {
 }
 
 /**
- * Adds a crisp inverted-hull `#2E1E16` comic ink outline child to a mesh.
+ * Returns true if a mesh is too flat or tiny for an inverted-hull outline (prevents dark blotches/smears).
+ */
+function shouldSkipHullOutline(mesh: THREE.Mesh): boolean {
+  const geo = mesh.geometry;
+  if (!geo) return true;
+  if (
+    geo.type === 'PlaneGeometry' ||
+    geo.type === 'CircleGeometry' ||
+    geo.type === 'RingGeometry'
+  ) {
+    return true;
+  }
+  if (!geo.boundingBox) {
+    geo.computeBoundingBox();
+  }
+  const box = geo.boundingBox;
+  if (!box) return false;
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const minDim = Math.min(size.x, size.y, size.z);
+  const maxDim = Math.max(size.x, size.y, size.z);
+  // Skip very flat sheets or tiny detail knobs
+  return minDim < 0.055 || maxDim < 0.08;
+}
+
+/**
+ * Adds a crisp, ultra-thin inverted-hull `#2E1E16` comic ink outline child to a mesh.
  * Marks the outline child with `userData.isInkOutline = true` so raycasting skips it.
  */
 export function addInkOutline(
   mesh: THREE.Mesh,
-  thickness = 1.045,
+  thickness = 1.018,
   sharedInkMaterial?: THREE.MeshBasicMaterial,
-): THREE.Mesh {
+): THREE.Mesh | null {
+  if (shouldSkipHullOutline(mesh)) return null;
   const mat = sharedInkMaterial ?? createInkOutlineMaterial();
   const outline = new THREE.Mesh(mesh.geometry, mat);
   outline.scale.setScalar(thickness);
@@ -100,10 +127,10 @@ export function addInkOutline(
   return outline;
 }
 
-/** Applies inverted-hull ink outlines across all non-helper meshes inside a group. */
+/** Applies thin inverted-hull ink outlines across all non-helper, non-flat meshes inside a group. */
 export function addGroupInkOutlines(
   group: THREE.Object3D,
-  thickness = 1.042,
+  thickness = 1.018,
 ): THREE.MeshBasicMaterial {
   const sharedInk = createInkOutlineMaterial();
   const targets: THREE.Mesh[] = [];
@@ -317,18 +344,26 @@ export function applyArtStyleA(
     const isSkinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh === true;
     const convertOne = (src: THREE.Material): THREE.MeshToonMaterial => {
       const std = src as THREE.MeshStandardMaterial;
-      const baseColor = std.color ? std.color.clone() : new THREE.Color('#FAF3E8');
-      if (targetTint) {
-        if (std.map) {
-          // Subtle warm glaze over textured models so colormap details stay crisp
-          baseColor.lerp(targetTint, Math.min(0.28, tintStrength));
-        } else {
+      const diffuseMap = std.map ?? null;
+      let baseColor: THREE.Color;
+
+      if (diffuseMap) {
+        // Preserve original Kenney colormap.png texture with exact sRGB & glTF UV orientation (flipY = false).
+        // Do NOT overwrite textured models with a solid/muddy tint color!
+        diffuseMap.colorSpace = THREE.SRGBColorSpace;
+        diffuseMap.flipY = false;
+        diffuseMap.needsUpdate = true;
+        baseColor = new THREE.Color('#FFFFFF');
+      } else {
+        baseColor = std.color ? std.color.clone() : new THREE.Color('#FAF3E8');
+        if (targetTint) {
           baseColor.lerp(targetTint, tintStrength);
         }
       }
+
       const toon = new THREE.MeshToonMaterial({
         color: baseColor,
-        map: std.map ?? null,
+        map: diffuseMap,
         gradientMap: gradient,
         transparent: std.transparent ?? false,
         opacity: std.opacity ?? 1,
@@ -350,15 +385,15 @@ export function applyArtStyleA(
     mesh.castShadow = true;
     mesh.receiveShadow = true;
 
-    // Add ink outline only to static meshes (SkinnedMesh outlines via EdgesGeometry would detach during bone animation)
+    // Add ink outline only to static, non-flat meshes (SkinnedMesh outlines would detach during bone animation)
     if (!isSkinned && !mesh.userData?.skipOutline && mesh.geometry) {
       if (outlineMode === 'edges') {
-        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 34);
+        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 36);
         const line = new THREE.LineSegments(edgesGeo, getSharedEdgeInkMaterial());
         line.userData = { isInkOutline: true };
         mesh.add(line);
       } else if (outlineMode === 'hull' && sharedHullMat) {
-        addInkOutline(mesh, 1.035, sharedHullMat);
+        addInkOutline(mesh, 1.018, sharedHullMat);
       }
     }
   }

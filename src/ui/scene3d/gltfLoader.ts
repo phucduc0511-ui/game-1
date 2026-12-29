@@ -5,6 +5,16 @@ import type { TargetSlotSize } from './assetManifest';
 import { normalizeModelToSlot } from './modelNormalizer';
 import { applyArtStyleA, createToonMaterial, TOON_PALETTE, type ArtStyleAOptions } from './toonStyle';
 
+/**
+ * Normalized bounding box for Kenney Mini Characters: wide enough on X/Z so T-pose arms
+ * do not clamp height, scaling the character cleanly to ~1.48 units tall.
+ */
+export const CHARACTER_GLTF_TARGET_SIZE: TargetSlotSize = {
+  width: 1.7,
+  height: 1.48,
+  depth: 1.2,
+};
+
 interface CachedGLTF {
   readonly scene: THREE.Group;
   readonly animations: ReadonlyArray<THREE.AnimationClip>;
@@ -12,10 +22,17 @@ interface CachedGLTF {
 
 const loaderInstance = new GLTFLoader();
 const gltfCache = new Map<string, Promise<CachedGLTF | null>>();
+const gltfErrorCache = new Map<string, string>();
+
+/** Returns the last load error message recorded for a GLTF/GLB URL (for ?debug=1 telemetry). */
+export function getLastGltfLoadError(url: string): string | undefined {
+  return gltfErrorCache.get(url);
+}
 
 /**
  * Loads and caches a GLB/GLTF model by URL. Never fetches the same URL twice.
- * Returns `null` gracefully if the network/asset is unavailable so procedural fallback stays active.
+ * Marks all geometries & diffuse textures as `sharedCached: true` so disposing one room/snapshot
+ * never destroys GPU buffers shared by cloned instances.
  */
 export function loadCachedGLTF(url: string): Promise<CachedGLTF | null> {
   const existing = gltfCache.get(url);
@@ -25,13 +42,37 @@ export function loadCachedGLTF(url: string): Promise<CachedGLTF | null> {
     loaderInstance.load(
       url,
       (gltf: GLTF) => {
+        gltfErrorCache.delete(url);
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.geometry) {
+              obj.geometry.userData = { ...obj.geometry.userData, sharedCached: true };
+            }
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              const std = m as THREE.MeshStandardMaterial | undefined;
+              if (std?.map) {
+                std.map.colorSpace = THREE.SRGBColorSpace;
+                std.map.flipY = false;
+                std.map.needsUpdate = true;
+              }
+            }
+          }
+        });
         resolve({
           scene: gltf.scene,
           animations: gltf.animations ?? [],
         });
       },
       undefined,
-      () => {
+      (err: unknown) => {
+        const reason =
+          err instanceof Error
+            ? err.message
+            : typeof err === 'object' && err !== null && 'target' in err
+              ? 'Network/HTTP 404 load error'
+              : String(err ?? 'Unknown GLTF error');
+        gltfErrorCache.set(url, reason);
         resolve(null);
       },
     );

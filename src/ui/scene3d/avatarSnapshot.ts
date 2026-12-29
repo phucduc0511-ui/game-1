@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { CharacterLook } from '@game-types/index';
 import { getCharacterGlbUrlForOutfit } from './assetManifest';
-import { attachHeadAccessoryToGLTF, loadNormalizedGLTF } from './gltfLoader';
+import {
+  attachHeadAccessoryToGLTF,
+  CHARACTER_GLTF_TARGET_SIZE,
+  loadNormalizedGLTF,
+} from './gltfLoader';
 import { buildStylizedCharacter } from './proceduralBuilders';
 import { TOON_PALETTE, disposeObject3D } from './toonStyle';
 
@@ -88,14 +92,9 @@ export async function captureCharacterAvatarSnapshotAsync(
 
   try {
     const gltfUrl = getCharacterGlbUrlForOutfit(look.outfitId);
-    const loaded = await loadNormalizedGLTF(
-      gltfUrl,
-      { width: 0.72, height: 1.55, depth: 0.56 },
-      {
-        tintColor: look.outfitColor,
-        style: { outlineMode: 'none', tintStrength: 0.24 },
-      },
-    );
+    const loaded = await loadNormalizedGLTF(gltfUrl, CHARACTER_GLTF_TARGET_SIZE, {
+      style: { outlineMode: 'none' },
+    });
     if (loaded) {
       attachHeadAccessoryToGLTF(loaded.root, look.accessoryId);
       const snap = renderPortraitFromObject(loaded.root, size, 1.32, 1.18);

@@ -46,6 +46,7 @@ import {
 import { UpgradeShopModal, type UpgradeShopTab } from '@ui/components/UpgradeShopModal';
 import { Room3DScene } from '@ui/scene3d/Room3DScene';
 import { RoomDecorPanel } from '@ui/scene3d/RoomDecorPanel';
+import { SceneDebugOverlay } from '@ui/scene3d/SceneDebugOverlay';
 import { WardrobeModal } from '@ui/scene3d/WardrobeModal';
 import {
   captureCharacterAvatarSnapshot,
@@ -510,6 +511,9 @@ export function RunDashboardScreen({
           )}
         </>
       )}
+
+      {/* Optional ?debug=1 Live 3D Diagnostics Overlay (hidden by default) */}
+      <SceneDebugOverlay />
 
       {/* Active Sheets */}
       {openSheet === 'wardrobe' && (

@@ -22,6 +22,7 @@ import {
 } from './avatarSnapshot';
 import {
   attachHeadAccessoryToGLTF,
+  CHARACTER_GLTF_TARGET_SIZE,
   createCharacterAnimationController,
   loadNormalizedGLTF,
   type CharacterAnimationController,
@@ -421,17 +422,15 @@ export function WardrobeModal({
     charRigRef.current = nextRig;
 
     const gltfUrl = getCharacterGlbUrlForOutfit(draftLook.outfitId);
-    void loadNormalizedGLTF(
-      gltfUrl,
-      { width: 0.72, height: 1.55, depth: 0.56 },
-      {
-        tintColor: draftLook.outfitColor,
-        style: { outlineMode: 'none', tintStrength: 0.24 },
-      },
-    ).then((loaded) => {
+    void loadNormalizedGLTF(gltfUrl, CHARACTER_GLTF_TARGET_SIZE, {
+      style: { outlineMode: 'none' },
+    }).then((loaded) => {
       if (cancelled || !loaded || charRigRef.current !== nextRig) return;
-      for (const child of nextRig.root.children) {
-        child.visible = false;
+      // Completely remove & dispose procedural fallback meshes so there is zero overlap
+      while (nextRig.root.children.length > 0) {
+        const oldChild = nextRig.root.children[0]!;
+        nextRig.root.remove(oldChild);
+        disposeObject3D(oldChild);
       }
       attachHeadAccessoryToGLTF(loaded.root, draftLook.accessoryId);
       nextRig.root.add(loaded.root);

@@ -278,9 +278,9 @@ export function TopRightMinimapHud({
   const currentBadge = atmosphere.minimapBadges[currentRoom];
 
   return (
-    <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+    <div className="pointer-events-none flex flex-col items-end gap-1.5">
       {/* Top Row: Wardrobe + Decor + 2D | 3D Switcher + Menu */}
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
         <button
           type="button"
           id="btn-hud-wardrobe"
@@ -344,7 +344,7 @@ export function TopRightMinimapHud({
       </div>
 
       {/* 3-Room Interactive Minimap Card */}
-      <div className="rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-1.5 shadow-md backdrop-blur-md">
+      <div className="pointer-events-auto rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 p-1.5 shadow-md backdrop-blur-md">
         <div className="mb-1 flex items-center justify-between gap-2 px-1 text-[9px] font-extrabold uppercase tracking-wide text-[#5A6E82]">
           <span>🗺️ Bản Đồ 3 Phòng</span>
           <button

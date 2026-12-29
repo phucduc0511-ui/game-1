@@ -27,10 +27,13 @@ import {
 } from './assetManifest';
 import {
   attachHeadAccessoryToGLTF,
+  CHARACTER_GLTF_TARGET_SIZE,
   createCharacterAnimationController,
+  getLastGltfLoadError,
   loadNormalizedGLTF,
   type CharacterAnimationController,
 } from './gltfLoader';
+import { describeHtmlTarget, sceneDebugTelemetry } from './SceneDebugOverlay';
 import { findPathAStar, getWalkableTiles, tileToWorld, worldToTile } from './pathfinding';
 import {
   buildCutawayRoomShell,
@@ -627,14 +630,37 @@ export function Room3DScene({
     ringlightMatRef.current = null;
     lampBulbMatsRef.current = [];
 
-    const tagInteractive = (obj: THREE.Object3D, entryId: string) => {
+    // Tag holder & every non-outline mesh with interactiveId + semantic slotId/clutterId/doorTarget
+    const tagInteractive = (
+      obj: THREE.Object3D,
+      entryId: string,
+      meta?: {
+        readonly slotId?: string;
+        readonly clutterId?: string;
+        readonly doorTarget?: string;
+      },
+    ) => {
+      obj.userData = {
+        ...obj.userData,
+        interactiveId: entryId,
+        ...(meta?.slotId ? { slotId: meta.slotId } : {}),
+        ...(meta?.clutterId ? { clutterId: meta.clutterId } : {}),
+        ...(meta?.doorTarget ? { doorTarget: meta.doorTarget } : {}),
+      };
       obj.traverse((child) => {
         if (child instanceof THREE.Mesh && !child.userData?.isInkOutline) {
-          child.userData = { ...child.userData, interactiveId: entryId };
+          child.userData = {
+            ...child.userData,
+            interactiveId: entryId,
+            ...(meta?.slotId ? { slotId: meta.slotId } : {}),
+            ...(meta?.clutterId ? { clutterId: meta.clutterId } : {}),
+            ...(meta?.doorTarget ? { doorTarget: meta.doorTarget } : {}),
+          };
         }
       });
     };
 
+    sceneDebugTelemetry.resetRoom();
     let isDisposed = false;
 
     for (const slot of roomConfig.slots) {
@@ -678,29 +704,44 @@ export function Room3DScene({
       if (built.lampBulbMat) lampBulbMatsRef.current.push(built.lampBulbMat);
 
       const entryId = `slot:${slot.slotId}`;
-      tagInteractive(holder, entryId);
+      const slotMeta =
+        slot.slotId === 'clutter_desk'
+          ? { slotId: slot.slotId, clutterId: slot.slotId }
+          : { slotId: slot.slotId };
+      tagInteractive(holder, entryId, slotMeta);
 
       // Async upgrade to curated CC0 Kenney .glb model with Direction A matte toon shader
       const manifestKey =
         slot.slotId === 'wardrobe' ? 'wardrobe_mirror_unit' : (itemId ?? '');
       const assetEntry = manifestKey ? getScene3DAsset(manifestKey) : undefined;
       if (assetEntry?.glbUrl && slot.slotId !== 'clutter_desk') {
+        const glbUrl = assetEntry.glbUrl;
         const targetSize =
           slot.slotId === 'wardrobe'
             ? { width: 1.15, height: 1.55, depth: 0.7 }
             : assetEntry.targetSize;
         const tintColor = placed?.color ?? assetEntry.defaultColor;
-        void loadNormalizedGLTF(assetEntry.glbUrl, targetSize, {
+        void loadNormalizedGLTF(glbUrl, targetSize, {
           tintColor,
           rotateY: assetEntry.rotateY,
-          style: { outlineMode: 'edges', tintStrength: 0.38 },
+          style: { outlineMode: 'edges', tintStrength: 0.35 },
         }).then((loaded) => {
-          if (isDisposed || !loaded) return;
+          if (isDisposed) return;
+          if (!loaded) {
+            sceneDebugTelemetry.recordFurnitureFallback(
+              glbUrl,
+              getLastGltfLoadError(glbUrl) ?? 'Load returned null',
+            );
+            return;
+          }
           holder.remove(built.group);
           disposeObject3D(built.group);
           holder.add(loaded.root);
-          tagInteractive(loaded.root, entryId);
+          tagInteractive(loaded.root, entryId, slotMeta);
+          sceneDebugTelemetry.recordFurnitureOk();
         });
+      } else {
+        sceneDebugTelemetry.recordFurnitureFallback();
       }
       interactiveMap.set(entryId, {
         id: entryId,
@@ -729,9 +770,9 @@ export function Room3DScene({
           opacity: 0.2,
         });
         const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.78, 28), ringMat);
-        ringMesh.userData = { interactiveId: entryId, skipOutline: true };
+        ringMesh.userData = { interactiveId: entryId, slotId: slot.slotId, skipOutline: true };
         const fillMesh = new THREE.Mesh(new THREE.CircleGeometry(0.58, 28), fillMat);
-        fillMesh.userData = { interactiveId: entryId, skipOutline: true };
+        fillMesh.userData = { interactiveId: entryId, slotId: slot.slotId, skipOutline: true };
 
         padGroup.add(ringMesh);
         padGroup.add(fillMesh);
@@ -768,7 +809,9 @@ export function Room3DScene({
       scene.add(holder);
 
       const entryId = `door:${door.doorId}`;
-      tagInteractive(holder, entryId);
+      tagInteractive(holder, entryId, {
+        doorTarget: door.opensOutdoorTrip ? 'outdoor_trip' : (door.targetRoomId ?? door.doorId),
+      });
       interactiveMap.set(entryId, {
         id: entryId,
         kind: 'door',
@@ -792,7 +835,7 @@ export function Room3DScene({
     const trophyLabel =
       atmosphere.trophies[atmosphere.trophies.length - 1]?.label ??
       'Bảng Thành Tích Creator (Nút Bạc tương lai)';
-    tagInteractive(trophyHolder, 'toy:trophy');
+    tagInteractive(trophyHolder, 'toy:trophy', { slotId: 'toy:trophy' });
     interactiveMap.set('toy:trophy', {
       id: 'toy:trophy',
       kind: 'trophy',
@@ -817,7 +860,7 @@ export function Room3DScene({
     if (cornerLampBuilt.lampBulbMat) {
       lampBulbMatsRef.current.push(cornerLampBuilt.lampBulbMat);
     }
-    tagInteractive(lampHolder, 'toy:lamp');
+    tagInteractive(lampHolder, 'toy:lamp', { slotId: 'toy:lamp' });
     interactiveMap.set('toy:lamp', {
       id: 'toy:lamp',
       kind: 'lamp',
@@ -841,24 +884,31 @@ export function Room3DScene({
 
     let gltfCharAnim: CharacterAnimationController | null = null;
     const charGltfUrl = getCharacterGlbUrlForOutfit(activeLook.outfitId);
-    void loadNormalizedGLTF(
-      charGltfUrl,
-      { width: 0.72, height: 1.55, depth: 0.56 },
-      {
-        tintColor: activeLook.outfitColor,
-        style: { outlineMode: 'none', tintStrength: 0.24 },
-      },
-    ).then((loaded) => {
-      if (isDisposed || !loaded) return;
-      // Hide procedural children while preserving charRig.root transform for locomotion
-      for (const child of charRig.root.children) {
-        child.visible = false;
+    sceneDebugTelemetry.setCharacter({ mode: 'LOADING', url: charGltfUrl });
+    void loadNormalizedGLTF(charGltfUrl, CHARACTER_GLTF_TARGET_SIZE, {
+      style: { outlineMode: 'none' },
+    }).then((loaded) => {
+      if (isDisposed) return;
+      if (!loaded) {
+        sceneDebugTelemetry.setCharacter({
+          mode: 'FALLBACK',
+          url: charGltfUrl,
+          error: getLastGltfLoadError(charGltfUrl) ?? 'GLTF load returned null',
+        });
+        return;
+      }
+      // Completely remove & dispose old procedural character children so zero overlap remains
+      while (charRig.root.children.length > 0) {
+        const oldChild = charRig.root.children[0]!;
+        charRig.root.remove(oldChild);
+        disposeObject3D(oldChild);
       }
       attachHeadAccessoryToGLTF(loaded.root, activeLook.accessoryId);
       charRig.root.add(loaded.root);
       if (loaded.animations.length > 0) {
         gltfCharAnim = createCharacterAnimationController(loaded.root, loaded.animations);
       }
+      sceneDebugTelemetry.setCharacter({ mode: 'GLTF', url: charGltfUrl });
     });
 
     charStateRef.current = {
@@ -880,6 +930,50 @@ export function Room3DScene({
     let isDraggingCamera = false;
     let cameraOrbitAngle = Math.PI * 0.25; // centered 3/4 view
 
+    const isObjectTreeVisible = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
+    const resolveInteractiveFromParentChain = (
+      obj: THREE.Object3D,
+    ): { readonly entryId: string; readonly tagLabel: string } | null => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (cur.userData?.isInkOutline) return null;
+        const interactiveId = cur.userData?.interactiveId as string | undefined;
+        const slotId = cur.userData?.slotId as string | undefined;
+        const clutterId = cur.userData?.clutterId as string | undefined;
+        const doorTarget = cur.userData?.doorTarget as string | undefined;
+
+        if (interactiveId) {
+          const detail = clutterId
+            ? `clutterId=${clutterId}`
+            : doorTarget
+              ? `doorTarget=${doorTarget}`
+              : slotId
+                ? `slotId=${slotId}`
+                : interactiveId;
+          return { entryId: interactiveId, tagLabel: detail };
+        }
+        if (clutterId) {
+          return { entryId: `slot:${clutterId}`, tagLabel: `clutterId=${clutterId}` };
+        }
+        if (slotId) {
+          return {
+            entryId: slotId.includes(':') ? slotId : `slot:${slotId}`,
+            tagLabel: `slotId=${slotId}`,
+          };
+        }
+        cur = cur.parent;
+      }
+      return null;
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
       isDraggingCamera = false;
@@ -889,7 +983,7 @@ export function Room3DScene({
       if (!pointerDownPos) return;
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
-      if (Math.hypot(dx, dy) > 8) {
+      if (Math.hypot(dx, dy) > 14) {
         isDraggingCamera = true;
         cameraOrbitAngle = Math.max(
           Math.PI * 0.14,
@@ -899,6 +993,11 @@ export function Room3DScene({
       }
     };
 
+    const onPointerCancel = () => {
+      pointerDownPos = null;
+      isDraggingCamera = false;
+    };
+
     const onPointerUp = (e: PointerEvent) => {
       const wasDrag = isDraggingCamera;
       pointerDownPos = null;
@@ -906,28 +1005,54 @@ export function Room3DScene({
       if (wasDrag) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      const hits = raycaster.intersectObjects(scene.children, true);
-      let hitId: string | null = null;
+      // Raycast strictly against interactive furniture/door/toy groups (+ visible decor pads)
+      const targets: THREE.Object3D[] = [];
+      for (const entry of interactiveMap.values()) {
+        targets.push(entry.group);
+      }
+      if (decorModeRef.current) {
+        for (const pad of decorPads.values()) {
+          if (pad.group.visible) targets.push(pad.group);
+        }
+      }
+
+      const hits = raycaster.intersectObjects(targets, true);
+      let resolved: { readonly entryId: string; readonly tagLabel: string; readonly meshName: string } | null =
+        null;
       for (const hit of hits) {
-        const candidate = hit.object.userData?.interactiveId as string | undefined;
-        if (candidate) {
-          hitId = candidate;
+        if (!isObjectTreeVisible(hit.object)) continue;
+        if (hit.object.userData?.isInkOutline) continue;
+        const found = resolveInteractiveFromParentChain(hit.object);
+        if (found) {
+          resolved = {
+            ...found,
+            meshName: hit.object.name || hit.object.type,
+          };
           break;
         }
       }
 
-      if (!hitId) {
+      const targetHtmlDesc = describeHtmlTarget(e.target);
+
+      if (!resolved) {
+        sceneDebugTelemetry.recordTap(targetHtmlDesc, 'MISS (không trúng đồ vật)');
         // Clicked outside interactive objects -> cancel popup and stay put
         setSelectedPopup(null);
         selectionRing.visible = false;
         return;
       }
 
-      const entry = interactiveMap.get(hitId);
+      sceneDebugTelemetry.recordTap(
+        targetHtmlDesc,
+        `HIT mesh="${resolved.meshName}" (${resolved.tagLabel})`,
+      );
+
+      const entry = interactiveMap.get(resolved.entryId);
       if (!entry) return;
 
       // In Room Decor Mode, clicking a customizable slot (or its pad) selects it immediately
@@ -1007,7 +1132,7 @@ export function Room3DScene({
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     // ResizeObserver for crisp landscape/portrait mobile & desktop adaptation
@@ -1253,7 +1378,7 @@ export function Room3DScene({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       gltfCharAnim?.dispose();
       disposeObject3D(scene);
