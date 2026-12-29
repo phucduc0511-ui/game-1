@@ -55,7 +55,7 @@ export function SourceLibraryModal({
 }: SourceLibraryModalProps) {
   const { creator, unlockedNiches, acceptedBookingOffers } = runState;
   const sources = runState.sourceLibrary ?? [];
-  const maxStorage = catalog.config.maxSourceStorage ?? 12;
+  const maxStorage = catalog.config.maxSourceStorage ?? 16;
   const stamina = creator.vitals.stamina ?? creator.vitals.energy;
 
   const [roleFilter, setRoleFilter] = useState<'all' | Exclude<SourceRole, 'booking'>>('all');

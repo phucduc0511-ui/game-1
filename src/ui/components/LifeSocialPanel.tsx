@@ -186,7 +186,10 @@ export function LifeSocialPanel({
             <button
               type="button"
               id="btn-side-gig"
-              disabled={stamina < BALANCE.dayCycle.sideGigStaminaCost}
+              disabled={
+                stamina < BALANCE.dayCycle.sideGigStaminaCost ||
+                (runState.dailyCounters?.sideGigsToday ?? 0) >= BALANCE.dayCycle.maxSideGigsPerDay
+              }
               onClick={() => onDispatch({ type: 'SIDE_GIG' })}
               className="sims-btn-warm flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-extrabold"
             >
@@ -194,7 +197,24 @@ export function LifeSocialPanel({
                 💼 {SIDE_GIG.label} (-{BALANCE.dayCycle.sideGigStaminaCost} Thể lực · -
                 {BALANCE.dayCycle.sideGigHungerCost} No)
               </span>
-              <span>+${SIDE_GIG.payout}</span>
+              <span>
+                {(runState.dailyCounters?.sideGigsToday ?? 0) >= BALANCE.dayCycle.maxSideGigsPerDay
+                  ? 'Đã làm hôm nay'
+                  : `+$${SIDE_GIG.payout}`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-life-tidy-room"
+              disabled={Boolean(runState.dailyCounters?.roomTidiedToday)}
+              onClick={() => onDispatch({ type: 'TIDY_ROOM' })}
+              className="sims-btn-ghost flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-extrabold text-[#2F7D95]"
+            >
+              <span>🧹 Dọn Dẹp Phòng &amp; Giấy Nháp (1 lần/ngày)</span>
+              <span>
+                {runState.dailyCounters?.roomTidiedToday ? '✓ Đã dọn hôm nay' : '-6 Stress'}
+              </span>
             </button>
           </section>
 

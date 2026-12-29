@@ -1,14 +1,17 @@
-import { useState } from 'react';
-import { BALANCE } from '@core/index';
+import { useEffect, useState } from 'react';
+import { BALANCE, type RoomPopupAction } from '@core/index';
 import type {
   ActionResult,
   ContentPerformanceResult,
   EditBlock,
   EditGridScoreBreakdown,
   EditGridState,
+  FilmingContext,
   GameAction,
   GameCatalog,
   GridCoordinate,
+  MetaSaveState,
+  RoomId,
   RunState,
 } from '@game-types/index';
 import { ContentPrepModal } from '@ui/components/ContentPrepModal';
@@ -34,8 +37,14 @@ import {
 } from '@ui/components/SimsIcon';
 import { SourceFilmingModal } from '@ui/components/SourceFilmingModal';
 import { SourceLibraryModal } from '@ui/components/SourceLibraryModal';
-import { BottomAvatarVitalsCluster, TopStatusHud } from '@ui/components/StatusHud';
+import {
+  BottomAvatarVitalsCluster,
+  TopLeftClockTimelineHud,
+  TopRightMinimapHud,
+  type HouseRenderMode,
+} from '@ui/components/StatusHud';
 import { UpgradeShopModal, type UpgradeShopTab } from '@ui/components/UpgradeShopModal';
+import { Room3DScene } from '@ui/scene3d/Room3DScene';
 
 type ActiveModalSheet =
   | null
@@ -46,10 +55,12 @@ type ActiveModalSheet =
   | 'life_social'
   | 'upgrade_equipment'
   | 'upgrade_courses'
+  | 'upgrade_environment'
   | 'channel_logs';
 
 interface RunDashboardScreenProps {
   readonly runState: RunState;
+  readonly metaState: MetaSaveState;
   readonly catalog: GameCatalog;
   readonly latestPublishedClip: ContentPerformanceResult | null;
   readonly onDispatch: (action: GameAction) => ActionResult | null | void;
@@ -65,6 +76,7 @@ interface RunDashboardScreenProps {
 
 export function RunDashboardScreen({
   runState,
+  metaState,
   catalog,
   latestPublishedClip,
   onDispatch,
@@ -73,8 +85,25 @@ export function RunDashboardScreen({
   onDismissPublishedClip,
   onBackToMenu,
 }: RunDashboardScreenProps) {
-  const [viewMode, setViewMode] = useState<StageViewMode>('dollhouse');
+  const [renderMode, setRenderMode] = useState<HouseRenderMode>('3d');
+  const [viewMode2D, setViewMode2D] = useState<StageViewMode>('dollhouse');
   const [openSheet, setOpenSheet] = useState<ActiveModalSheet>(null);
+  const [filmingInitialContext, setFilmingInitialContext] = useState<FilmingContext | undefined>(
+    undefined,
+  );
+  const [dismissPortraitHint, setDismissPortraitHint] = useState(false);
+  const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 600 && window.innerHeight > window.innerWidth;
+  });
+
+  useEffect(() => {
+    const checkOrientation = () => {
+      setIsPortraitMobile(window.innerWidth < 600 && window.innerHeight > window.innerWidth);
+    };
+    window.addEventListener('resize', checkOrientation);
+    return () => window.removeEventListener('resize', checkOrientation);
+  }, []);
 
   const currentEnvironment = catalog.environments.find(
     (e) => e.tier === runState.creator.environmentTier,
@@ -84,11 +113,17 @@ export function RunDashboardScreen({
   const stamina = runState.creator.vitals.stamina ?? runState.creator.vitals.energy;
   const sourceCount = runState.sourceLibrary?.length ?? 0;
   const isMonthEndDay = currentDay >= daysPerMonth;
+  const isNightSlot = (runState.timeSlot ?? 'morning') === 'night';
 
-  const handleHotspot = (hotspot: HotspotActionId) => {
+  const openFilmingWithContext = (ctx?: FilmingContext) => {
+    setFilmingInitialContext(ctx);
+    setOpenSheet('source_filming');
+  };
+
+  const handleHotspot2D = (hotspot: HotspotActionId) => {
     switch (hotspot) {
       case 'film_source':
-        setOpenSheet('source_filming');
+        openFilmingWithContext(undefined);
         break;
       case 'open_source_library':
         setOpenSheet('source_library');
@@ -108,44 +143,124 @@ export function RunDashboardScreen({
     }
   };
 
+  const handle3DRoomAction = (action: RoomPopupAction) => {
+    switch (action.actionType) {
+      case 'START_FILMING_BATCH':
+        openFilmingWithContext(action.filmingContext);
+        break;
+      case 'START_EDIT_FROM_SOURCES':
+        setOpenSheet('source_library');
+        break;
+      case 'TAKE_COURSE':
+        setOpenSheet('upgrade_courses');
+        break;
+      case 'OPEN_DECOR_SHOP':
+      case 'OPEN_WARDROBE':
+        setOpenSheet('upgrade_environment');
+        break;
+      case 'EAT_MEAL':
+      case 'BUY_MEAL':
+        setOpenSheet('meal_menu');
+        break;
+      case 'REST':
+      case 'SOCIALIZE':
+        setOpenSheet('life_social');
+        break;
+      case 'TIDY_ROOM':
+        onDispatch({ type: 'TIDY_ROOM' });
+        break;
+      case 'SLEEP_NEXT_DAY':
+        onDispatch({ type: 'SLEEP_NEXT_DAY' });
+        break;
+    }
+  };
+
+  const handleSwitchRoom = (roomId: RoomId) => {
+    onDispatch({ type: 'SWITCH_ROOM', payload: { roomId } });
+  };
+
   const shopInitialTab: UpgradeShopTab =
-    openSheet === 'upgrade_courses' ? 'courses' : 'equipment';
+    openSheet === 'upgrade_courses'
+      ? 'courses'
+      : openSheet === 'upgrade_environment'
+        ? 'environment'
+        : 'equipment';
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F4F7FA]">
-      {/* 1. Edge-Pinned Top Status HUD (Năm X/5 · Tháng Y · Ngày Z/28 + Monetization + Food) */}
-      <TopStatusHud
-        runState={runState}
-        catalog={catalog}
-        onBackToMenu={onBackToMenu}
-        onOpenChannelSheet={() => setOpenSheet('channel_logs')}
-        onOpenMealModal={() => setOpenSheet('meal_menu')}
-      />
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#FAF3E8]">
+      {/* Full-Viewport Center Stage (>80% dedicated to 3D Cutaway House or 2D Dollhouse) */}
+      <div className="absolute inset-0 z-0">
+        {renderMode === '3d' ? (
+          <Room3DScene
+            runState={runState}
+            metaState={metaState}
+            onRoomAction={(act) => handle3DRoomAction(act)}
+            onSwitchRoom={handleSwitchRoom}
+            onOpenOutdoorTrip={() => openFilmingWithContext('outdoor_trip')}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-[#E5EDF5] px-2 py-24 sm:py-20">
+            <div className="flex h-full w-full max-w-[520px] flex-col">
+              <DollhouseStage
+                runState={runState}
+                currentEnvironment={currentEnvironment}
+                viewMode={viewMode2D}
+                onToggleViewMode={setViewMode2D}
+                onHotspotClick={handleHotspot2D}
+              />
+            </div>
+          </div>
+        )}
+      </div>
 
-      {/* 2. Spacious Center Interactive Stage (Dollhouse Hotspots / Studio Tier 0-3) */}
-      <main className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
-        <DollhouseStage
-          runState={runState}
-          currentEnvironment={currentEnvironment}
-          viewMode={viewMode}
-          onToggleViewMode={setViewMode}
-          onHotspotClick={handleHotspot}
-        />
+      {/* Compact Portrait Rotate-to-Landscape Reminder Banner */}
+      {isPortraitMobile && !dismissPortraitHint && (
+        <div className="pointer-events-none fixed left-1/2 top-1.5 z-30 w-[92%] max-w-[360px] -translate-x-1/2">
+          <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-full border border-[#E2BA91] bg-[#FFF8EB]/95 px-3 py-1 text-[10px] font-extrabold text-[#9A5B1A] shadow-sm">
+            <span>📱 Xoay ngang màn hình để ngắm trọn nhà 3D rộng hơn!</span>
+            <button
+              type="button"
+              onClick={() => setDismissPortraitHint(true)}
+              className="rounded-full px-1 text-[#5A6E82]"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
-        {/* 3. Edge-Pinned Sims 4 Avatar Portrait & 4 Need Bars (Thể lực, Độ no, Sức khỏe, Stress) */}
-        <BottomAvatarVitalsCluster
-          runState={runState}
-          latestClip={latestPublishedClip}
-          onOpenLifePanel={() => setOpenSheet('life_social')}
-          onOpenMealModal={() => setOpenSheet('meal_menu')}
-        />
-      </main>
+      {/* 4-Corner Landscape HUD Overlay (pointer-events-none container leaves >80% 3D stage clickable) */}
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-2 sm:p-3">
+        {/* Top Row: Top-Left Sun/Moon Clock + 28-Day Milestones | Top-Right 3-Room Minimap + 2D|3D Toggle */}
+        <div className="flex items-start justify-between gap-2">
+          <TopLeftClockTimelineHud
+            runState={runState}
+            catalog={catalog}
+            onOpenChannelSheet={() => setOpenSheet('channel_logs')}
+            onOpenMealModal={() => setOpenSheet('meal_menu')}
+          />
 
-      {/* 4. Sims 4 Circular Icon Action Dock + Đi Ngủ (Qua Ngày) CTA */}
-      <footer className="z-20 border-t border-[#DCE4EE] bg-white px-2.5 pb-3 pt-2 shadow-[0_-4px_14px_rgba(24,50,78,0.06)]">
-        <div className="flex items-center justify-between gap-1.5">
-          {/* Circular Sims 4 Menu Buttons */}
-          <div className="flex items-center gap-1.5">
+          <TopRightMinimapHud
+            runState={runState}
+            metaState={metaState}
+            renderMode={renderMode}
+            onChangeRenderMode={setRenderMode}
+            onSwitchRoom={handleSwitchRoom}
+            onOpenOutdoorTrip={() => openFilmingWithContext('outdoor_trip')}
+            onBackToMenu={onBackToMenu}
+          />
+        </div>
+
+        {/* Bottom Row: Bottom-Left Avatar & 4 Need Bars | Bottom-Right Compact Sims Dock + Sleep CTA */}
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <BottomAvatarVitalsCluster
+            runState={runState}
+            latestClip={latestPublishedClip}
+            onOpenLifePanel={() => setOpenSheet('life_social')}
+            onOpenMealModal={() => setOpenSheet('meal_menu')}
+          />
+
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border-2 border-[#2E1E16]/15 bg-white/94 px-2.5 py-1.5 shadow-md backdrop-blur-md">
             <DockCircleButton
               id="dock-btn-social"
               iconKind="social"
@@ -164,10 +279,11 @@ export function RunDashboardScreen({
             <DockCircleButton
               id="dock-btn-produce"
               iconKind="produce"
-              label="Quay"
+              label="Quay Gộp"
               bg="#46B94E"
               hero
-              onClick={() => setOpenSheet('source_filming')}
+              badge={runState.activeFilmingBatch ? 'REC' : undefined}
+              onClick={() => openFilmingWithContext(undefined)}
             />
             <DockCircleButton
               id="dock-btn-shop"
@@ -183,28 +299,30 @@ export function RunDashboardScreen({
               bg="#4B6B8A"
               onClick={() => setOpenSheet('channel_logs')}
             />
-          </div>
 
-          {/* Sleep / Next Day CTA */}
-          <button
-            type="button"
-            id="btn-sleep-next-day"
-            onClick={() => onDispatch({ type: 'SLEEP_NEXT_DAY' })}
-            className={`${
-              stamina <= 25 || isMonthEndDay ? 'sims-btn-green' : 'sims-btn-blue'
-            } shrink-0 rounded-2xl px-2.5 py-2.5 text-[10.5px] font-extrabold uppercase tracking-wide leading-tight`}
-            title={`Đi ngủ sang Ngày ${isMonthEndDay ? '1 tháng sau (Chốt tháng)' : currentDay + 1}`}
-          >
-            {isMonthEndDay ? 'Chốt Tháng ▶' : '🌙 Đi Ngủ ▶'}
-          </button>
+            <button
+              type="button"
+              id="btn-sleep-next-day"
+              onClick={() => onDispatch({ type: 'SLEEP_NEXT_DAY' })}
+              className={`${
+                stamina <= 25 || isMonthEndDay || isNightSlot
+                  ? 'sims-btn-green'
+                  : 'sims-btn-blue'
+              } ml-1 shrink-0 rounded-2xl px-2.5 py-2 text-[10.5px] font-extrabold uppercase leading-tight tracking-wide`}
+              title={`Đi ngủ sang Ngày ${isMonthEndDay ? '1 tháng sau (Chốt tháng)' : currentDay + 1}`}
+            >
+              {isMonthEndDay ? 'Chốt Tháng ▶' : '🌙 Đi Ngủ ▶'}
+            </button>
+          </div>
         </div>
-      </footer>
+      </div>
 
       {/* Active Sheets */}
       {openSheet === 'source_filming' && (
         <SourceFilmingModal
           runState={runState}
           catalog={catalog}
+          initialContext={filmingInitialContext}
           onDispatch={onDispatch}
           onOpenStorage={() => setOpenSheet('source_library')}
           onOpenQuickClip={() => setOpenSheet('content_prep')}
@@ -217,7 +335,7 @@ export function RunDashboardScreen({
           runState={runState}
           catalog={catalog}
           onDispatch={onDispatch}
-          onOpenFilming={() => setOpenSheet('source_filming')}
+          onOpenFilming={() => openFilmingWithContext(undefined)}
           onOpenQuickClip={() => setOpenSheet('content_prep')}
           onClose={() => setOpenSheet(null)}
         />
@@ -228,7 +346,7 @@ export function RunDashboardScreen({
           runState={runState}
           catalog={catalog}
           onDispatch={onDispatch}
-          onOpenSourceFilming={() => setOpenSheet('source_filming')}
+          onOpenSourceFilming={() => openFilmingWithContext(undefined)}
           onOpenSourceLibrary={() => setOpenSheet('source_library')}
           onClose={() => setOpenSheet(null)}
         />
@@ -253,7 +371,9 @@ export function RunDashboardScreen({
         />
       )}
 
-      {(openSheet === 'upgrade_equipment' || openSheet === 'upgrade_courses') && (
+      {(openSheet === 'upgrade_equipment' ||
+        openSheet === 'upgrade_courses' ||
+        openSheet === 'upgrade_environment') && (
         <UpgradeShopModal
           runState={runState}
           catalog={catalog}
@@ -345,17 +465,17 @@ function DockCircleButton({
       className="relative flex flex-col items-center gap-0.5 focus:outline-none"
     >
       <span
-        className={`sims-circle-dock-btn relative ${hero ? 'h-11 w-11' : 'h-9 w-9'}`}
+        className={`sims-circle-dock-btn relative ${hero ? 'h-10 w-10' : 'h-8 w-8'}`}
         style={{ backgroundColor: bg }}
       >
-        <DockSvgIcon kind={iconKind} className={hero ? 'h-5 w-5' : 'h-[17px] w-[17px]'} />
+        <DockSvgIcon kind={iconKind} className={hero ? 'h-5 w-5' : 'h-4 w-4'} />
         {badge && (
-          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-[#C95B3C] px-1 text-[9px] font-extrabold text-white shadow-xs">
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-[#C95B3C] px-1 text-[8px] font-extrabold text-white shadow-xs">
             {badge}
           </span>
         )}
       </span>
-      <span className="whitespace-nowrap text-[9px] font-extrabold text-[#485C70]">{label}</span>
+      <span className="whitespace-nowrap text-[8.5px] font-extrabold text-[#485C70]">{label}</span>
     </button>
   );
 }

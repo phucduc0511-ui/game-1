@@ -43,7 +43,7 @@ export function ContentPrepModal({
   const { creator, currentTrend, unlockedNiches, acceptedBookingOffers } = runState;
   const stamina = creator.vitals.stamina ?? creator.vitals.energy;
   const sourceCount = runState.sourceLibrary?.length ?? 0;
-  const maxStorage = catalog.config.maxSourceStorage ?? 12;
+  const maxStorage = catalog.config.maxSourceStorage ?? 16;
 
   const [platform, setPlatform] = useState<PlatformId>('tiktok');
   const [primaryNiche, setPrimaryNiche] = useState<NicheId>(

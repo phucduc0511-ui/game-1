@@ -36,12 +36,20 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [dismissToast, toastMessage]);
 
+  const isDashboard = activeScreen === 'dashboard' && Boolean(runState);
+
   return (
-    <div className="mx-auto min-h-[100dvh] w-full max-w-[430px] bg-[#F4F7FA] shadow-[0_0_40px_rgba(24,50,78,0.12)] sm:border-x sm:border-[#D4E0EC]">
+    <div
+      className={
+        isDashboard
+          ? 'min-h-[100dvh] w-full overflow-hidden bg-[#FAF3E8]'
+          : 'mx-auto min-h-[100dvh] w-full max-w-[460px] bg-[#F4F7FA] shadow-[0_0_40px_rgba(24,50,78,0.12)] sm:border-x sm:border-[#D4E0EC]'
+      }
+    >
       <RasterAssetPreloader />
       {/* Floating Non-blocking Toast Banner */}
       {toastMessage && (
-        <div className="pointer-events-none fixed left-1/2 top-2.5 z-[60] w-full max-w-[400px] -translate-x-1/2 px-3">
+        <div className="pointer-events-none fixed left-1/2 top-2.5 z-[60] w-full max-w-[440px] -translate-x-1/2 px-3">
           <button
             type="button"
             onClick={dismissToast}
@@ -57,9 +65,10 @@ export function App() {
         </div>
       )}
 
-      {activeScreen === 'dashboard' && runState ? (
+      {isDashboard && runState ? (
         <RunDashboardScreen
           runState={runState}
+          metaState={metaState}
           catalog={catalog}
           latestPublishedClip={latestPublishedClip}
           onDispatch={(action) => dispatch(action)}

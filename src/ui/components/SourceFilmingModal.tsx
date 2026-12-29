@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FILMING_CONTEXT_DEFINITIONS,
+  getFilmingSessionConfig,
   getMatchingFilmingIncidents,
 } from '@core/index';
 import type {
@@ -29,6 +30,7 @@ import {
 interface SourceFilmingModalProps {
   readonly runState: RunState;
   readonly catalog: GameCatalog;
+  readonly initialContext?: FilmingContext;
   readonly onDispatch: (action: GameAction) => ActionResult | null | void;
   readonly onOpenStorage: () => void;
   readonly onOpenQuickClip: () => void;
@@ -51,71 +53,113 @@ const SELECTABLE_ROLES: ReadonlyArray<Exclude<SourceRole, 'booking' | 'drama'>> 
   'outdoor',
 ];
 
-type FilmingStep = 'setup' | 'minigame' | 'incident' | 'saved';
+type BatchUiPhase = 'setup' | 'choose_take_role' | 'minigame' | 'incident' | 'batch_done';
 
 export function SourceFilmingModal({
   runState,
   catalog,
+  initialContext,
   onDispatch,
   onOpenStorage,
   onOpenQuickClip,
   onClose,
 }: SourceFilmingModalProps) {
   const { creator, unlockedNiches, currentTrend } = runState;
-  const maxStorage = catalog.config.maxSourceStorage ?? 12;
+  const activeBatch = runState.activeFilmingBatch ?? null;
+  const maxStorage = catalog.config.maxSourceStorage ?? 16;
   const currentStorage = runState.sourceLibrary?.length ?? 0;
-  const isStorageFull = currentStorage >= maxStorage;
+  const bufferedTakes = activeBatch?.capturedSources.length ?? 0;
+  const totalOccupiedAfterSave = Math.min(maxStorage, currentStorage + bufferedTakes);
+  const isStorageFull = totalOccupiedAfterSave >= maxStorage;
   const stamina = creator.vitals.stamina ?? creator.vitals.energy;
 
-  const [step, setStep] = useState<FilmingStep>('setup');
-  const [context, setContext] = useState<FilmingContext>('pc_desk');
-  const [niche, setNiche] = useState<NicheId>(
-    unlockedNiches.includes(currentTrend.hotNiche)
-      ? currentTrend.hotNiche
-      : creator.startingNiche,
+  const [phase, setPhase] = useState<BatchUiPhase>(
+    activeBatch ? 'choose_take_role' : 'setup',
   );
-  const [role, setRole] = useState<Exclude<SourceRole, 'booking' | 'drama'>>('hook');
-  const [supplyTier, setSupplyTier] = useState<SupplyTier>('standard');
+  const [context, setContext] = useState<FilmingContext>(
+    activeBatch?.context ?? initialContext ?? 'pc_desk',
+  );
+  const [niche, setNiche] = useState<NicheId>(
+    activeBatch?.niche ??
+      (unlockedNiches.includes(currentTrend.hotNiche)
+        ? currentTrend.hotNiche
+        : creator.startingNiche),
+  );
+  const [role, setRole] = useState<Exclude<SourceRole, 'booking' | 'drama'>>(
+    (activeBatch?.context ?? initialContext) === 'outdoor_trip'
+      ? 'outdoor'
+      : (activeBatch?.context ?? initialContext) === 'sofa'
+        ? 'audio'
+        : 'hook',
+  );
+  const [supplyTier, setSupplyTier] = useState<SupplyTier>(
+    activeBatch?.supplyTier ?? 'standard',
+  );
   const [miniOutcome, setMiniOutcome] = useState<ContextMiniGameOutcome | null>(null);
-  const [savedAsDrama, setSavedAsDrama] = useState(false);
+  const [lastSavedCount, setLastSavedCount] = useState<number>(0);
 
-  const ctxDef = FILMING_CONTEXT_DEFINITIONS[context];
-  const nicheDef = catalog.niches.find((n) => n.id === niche);
-  const supplyOpt = catalog.supplyOptions.find((s) => s.tier === supplyTier);
+  // Sync phase when activeBatch begins or finishes externally
+  useEffect(() => {
+    if (activeBatch && phase === 'setup') {
+      setContext(activeBatch.context);
+      setNiche(activeBatch.niche);
+      setSupplyTier(activeBatch.supplyTier);
+      setPhase('choose_take_role');
+    }
+  }, [activeBatch, phase]);
 
-  const estSupplyCost = Math.max(
+  const effectiveContext = activeBatch?.context ?? context;
+  const effectiveNiche = activeBatch?.niche ?? niche;
+  const effectiveSupply = activeBatch?.supplyTier ?? supplyTier;
+
+  const ctxDef = FILMING_CONTEXT_DEFINITIONS[effectiveContext];
+  const sessionCfg = getFilmingSessionConfig(effectiveContext);
+  const nicheDef = catalog.niches.find((n) => n.id === effectiveNiche);
+  const supplyOpt = catalog.supplyOptions.find((s) => s.tier === effectiveSupply);
+
+  const setupSupplyCost = Math.max(
     0,
     Math.round(
       (nicheDef?.baseSupplyCost ?? 40) *
-        0.65 *
+        0.5 *
         (supplyOpt?.costMultiplier ?? 1) *
         creator.passiveModifiers.supplyCostMultiplier,
     ),
   );
-  const totalCashCost = estSupplyCost + ctxDef.travelCost;
-  const daysSpent =
-    context === 'outdoor_trip'
-      ? niche === 'travel' || supplyTier === 'premium'
-        ? 2
-        : 1
-      : ctxDef.baseDaysCost;
+  const totalStartupCost = sessionCfg.startupCost + setupSupplyCost;
+  const canStartBatch =
+    currentStorage < maxStorage &&
+    stamina >= sessionCfg.startupStaminaCost &&
+    creator.finances.cash >= totalStartupCost;
 
-  const canStart =
-    !isStorageFull && stamina >= ctxDef.staminaCost && creator.finances.cash >= totalCashCost;
+  const canRecordAnotherTake = Boolean(
+    activeBatch &&
+      activeBatch.completedTakes < activeBatch.maxTakes &&
+      totalOccupiedAfterSave < maxStorage &&
+      stamina >= sessionCfg.staminaCostPerTake,
+  );
 
   // Context-strict incident picked deterministically from src/core
   const matchedIncident: FilmingIncident | null = useMemo(() => {
-    const list = getMatchingFilmingIncidents(context, niche);
+    const list = getMatchingFilmingIncidents(effectiveContext, effectiveNiche);
     if (list.length === 0) return null;
     const seedIdx =
       Math.abs(
         runState.rngState +
           runState.currentMonth * 7 +
           (runState.currentDay ?? 1) * 13 +
-          currentStorage * 5,
+          (currentStorage + bufferedTakes) * 5,
       ) % list.length;
     return list[seedIdx] ?? list[0] ?? null;
-  }, [context, niche, runState.rngState, runState.currentMonth, runState.currentDay, currentStorage]);
+  }, [
+    bufferedTakes,
+    currentStorage,
+    effectiveContext,
+    effectiveNiche,
+    runState.currentDay,
+    runState.currentMonth,
+    runState.rngState,
+  ]);
 
   const handleContextChange = (nextCtx: FilmingContext) => {
     setContext(nextCtx);
@@ -126,24 +170,36 @@ export function SourceFilmingModal({
     }
   };
 
+  const handleStartBatch = () => {
+    if (!canStartBatch) return;
+    const res = onDispatch({
+      type: 'START_FILMING_BATCH',
+      payload: { context, niche, supplyTier },
+    });
+    if (!res || res.ok) {
+      setMiniOutcome(null);
+      setPhase('choose_take_role');
+    }
+  };
+
   const handleMiniGameComplete = (outcome: ContextMiniGameOutcome) => {
     setMiniOutcome(outcome);
     if (matchedIncident) {
-      setStep('incident');
+      setPhase('incident');
     } else {
       const res = onDispatch({
-        type: 'FILM_SOURCE',
+        type: 'RECORD_BATCH_TAKE',
         payload: {
-          context,
-          niche,
+          context: effectiveContext,
+          niche: effectiveNiche,
           role,
-          supplyTier,
+          supplyTier: effectiveSupply,
           miniGameScore: outcome.score,
         },
       });
       if (!res || res.ok) {
-        setSavedAsDrama(false);
-        setStep('saved');
+        setMiniOutcome(null);
+        setPhase('choose_take_role');
       }
     }
   };
@@ -151,12 +207,12 @@ export function SourceFilmingModal({
   const handleResolveIncidentOption = (opt: StudioIncidentOption) => {
     const finalRole: SourceRole = opt.filmAsDrama ? 'drama' : role;
     const res = onDispatch({
-      type: 'FILM_SOURCE',
+      type: 'RECORD_BATCH_TAKE',
       payload: {
-        context,
-        niche,
+        context: effectiveContext,
+        niche: effectiveNiche,
         role: finalRole,
-        supplyTier,
+        supplyTier: effectiveSupply,
         ...(miniOutcome ? { miniGameScore: miniOutcome.score } : {}),
         incidentScoreBonus: opt.scoreBonus,
         incidentEnergyDelta: opt.energyDelta,
@@ -164,29 +220,53 @@ export function SourceFilmingModal({
       },
     });
     if (!res || res.ok) {
-      setSavedAsDrama(Boolean(opt.filmAsDrama));
-      setStep('saved');
+      setMiniOutcome(null);
+      // Suggest a distinct next role automatically for smooth multi-take variety!
+      const nextRoleMap: Record<
+        Exclude<SourceRole, 'booking' | 'drama'>,
+        Exclude<SourceRole, 'booking' | 'drama'>
+      > = {
+        hook: 'aroll',
+        aroll: 'broll',
+        broll: 'audio',
+        audio: 'hook',
+        outdoor: 'broll',
+      };
+      setRole(nextRoleMap[role] ?? 'broll');
+      setPhase('choose_take_role');
     }
   };
 
-  const handleShootAnother = () => {
-    setMiniOutcome(null);
-    setSavedAsDrama(false);
-    setStep('setup');
+  const handleFinishAndSaveBatch = () => {
+    const saved = activeBatch?.capturedSources.length ?? 0;
+    const res = onDispatch({ type: 'FINISH_FILMING_BATCH' });
+    if (!res || res.ok) {
+      setLastSavedCount(saved);
+      setPhase('batch_done');
+    }
   };
 
+  const activeTakeNumber = activeBatch
+    ? Math.min(activeBatch.maxTakes, activeBatch.completedTakes + 1)
+    : 1;
+
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-[#1A2B3C]/50 p-2 backdrop-blur-[2px]">
-      <div className="sims-panel animate-sheet-up flex max-h-[92dvh] w-full max-w-[420px] flex-col overflow-hidden">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2B3C]/50 p-2 backdrop-blur-[2px]">
+      <div className="sims-panel animate-sheet-up flex max-h-[92dvh] w-full max-w-[460px] flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E6EEF6] px-4 py-3">
           <div>
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-[#1D72C8]">
-              Đi Quay Source &amp; Ngoại Cảnh
+              {activeBatch
+                ? `Phiên Quay Gộp · ${ctxDef.label}`
+                : 'Đi Quay Source & Ngoại Cảnh'}
             </h2>
             <p className="text-[11px] font-semibold text-[#5A6E82]">
-              Ổ cứng: <strong className={isStorageFull ? 'text-[#C95B3C]' : 'text-[#1A2B3C]'}>{currentStorage}/{maxStorage} ô</strong> · Thể lực{' '}
-              <strong>{Math.round(stamina)}/100</strong>
+              Ổ cứng:{' '}
+              <strong className={isStorageFull ? 'text-[#C95B3C]' : 'text-[#1A2B3C]'}>
+                {totalOccupiedAfterSave}/{maxStorage} ô
+              </strong>{' '}
+              · Thể lực <strong>{Math.round(stamina)}/100</strong>
             </p>
           </div>
           <button
@@ -199,14 +279,14 @@ export function SourceFilmingModal({
           </button>
         </div>
 
-        {/* Mode Switcher Strip (only on setup / saved) */}
-        {(step === 'setup' || step === 'saved') && (
+        {/* Mode Switcher Strip (only when not mid-batch) */}
+        {!activeBatch && (
           <div className="grid grid-cols-3 gap-1.5 border-b border-[#E6EEF6] bg-[#F4F7FA] px-3 py-2">
             <button
               type="button"
               className="rounded-xl bg-[#46B94E] py-1.5 text-[11px] font-extrabold text-white shadow-xs"
             >
-              🎬 Quay Source
+              🎬 Quay Gộp
             </button>
             <button
               type="button"
@@ -227,17 +307,58 @@ export function SourceFilmingModal({
           </div>
         )}
 
+        {/* Batch Take Progress Bar (Take 1/3 -> 2/3 -> 3/3) */}
+        {activeBatch && (
+          <div className="border-b border-[#DCE4EE] bg-[#F4F7FA] px-4 py-2.5">
+            <div className="flex items-center justify-between text-[11px] font-extrabold">
+              <span className="text-[#1D72C8]">
+                Tiến trình phiên: Take {activeBatch.completedTakes}/{activeBatch.maxTakes}
+              </span>
+              <span className="text-[#247A2B]">
+                Đã trả phí khởi động 1 lần · +{activeBatch.capturedSources.length} Source
+              </span>
+            </div>
+            <div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${activeBatch.maxTakes}, minmax(0, 1fr))` }}>
+              {Array.from({ length: activeBatch.maxTakes }).map((_, idx) => {
+                const captured = activeBatch.capturedSources[idx];
+                const isCurrent = idx === activeBatch.completedTakes;
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-xl border px-2 py-1.5 text-center text-[10px] font-extrabold ${
+                      captured
+                        ? 'border-[#46B94E] bg-[#EDF9EE] text-[#247A2B]'
+                        : isCurrent
+                          ? 'border-[#1D72C8] bg-[#EAF3FC] text-[#1D72C8]'
+                          : 'border-[#DCE4EE] bg-white text-[#8FA1B3]'
+                    }`}
+                  >
+                    <div>Take {idx + 1}/{activeBatch.maxTakes}</div>
+                    <div className="mt-0.5 truncate text-[9px]">
+                      {captured
+                        ? `${SOURCE_ROLE_META[captured.role].label} (${captured.quality}đ)`
+                        : isCurrent
+                          ? 'Đang chuẩn bị'
+                          : 'Chờ quay'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
-          {step === 'setup' && (
+          {phase === 'setup' && !activeBatch && (
             <>
-              {isStorageFull && (
+              {currentStorage >= maxStorage && (
                 <div className="rounded-xl border border-[#E7B5A7] bg-[#FDF1ED] p-3 text-xs font-bold text-[#9C3F25]">
                   ⚠️ Ổ cứng Source đã đầy ({currentStorage}/{maxStorage} ô). Hãy mở{' '}
                   <button
                     type="button"
                     onClick={onOpenStorage}
-                    className="underline font-extrabold text-[#1D72C8]"
+                    className="font-extrabold text-[#1D72C8] underline"
                   >
                     Ổ Cứng Source
                   </button>{' '}
@@ -248,11 +369,12 @@ export function SourceFilmingModal({
               {/* 1. Choose 1 of 5 Filming Contexts */}
               <div>
                 <span className="mb-1.5 block text-xs font-extrabold text-[#1A2B3C]">
-                  1. Chọn Bối Cảnh Quay (5 Địa Điểm)
+                  1. Chọn Bối Cảnh Quay (Trả 1 lần · Quay 2–3 Take)
                 </span>
                 <div className="space-y-1.5">
                   {CONTEXT_ORDER.map((ctxId) => {
                     const def = FILMING_CONTEXT_DEFINITIONS[ctxId];
+                    const cfg = getFilmingSessionConfig(ctxId);
                     const meta = FILMING_CONTEXT_META[ctxId];
                     const active = context === ctxId;
                     const isFavored = def.favoredNiches.includes(niche);
@@ -273,11 +395,9 @@ export function SourceFilmingModal({
                             <span className="text-xs font-extrabold text-[#1A2B3C]">
                               {def.label}
                             </span>
-                            {def.isOutdoor && (
-                              <span className="rounded-full bg-[#EDF9EE] px-1.5 py-0.5 text-[9px] font-extrabold text-[#247A2B]">
-                                🌄 Ngoại cảnh (+{def.baseQualityBonus}đ)
-                              </span>
-                            )}
+                            <span className="rounded-full bg-[#EAF3FC] px-1.5 py-0.5 text-[9px] font-extrabold text-[#1D72C8]">
+                              Tối đa {cfg.maxTakes} take
+                            </span>
                             {isFavored && (
                               <span className="rounded-full bg-[#FCF5EC] px-1.5 py-0.5 text-[9px] font-extrabold text-[#A66E38]">
                                 ✨ Hợp ngành +{def.favoredNicheBonus}đ
@@ -285,17 +405,18 @@ export function SourceFilmingModal({
                             )}
                           </div>
                           <div className="mt-0.5 text-[10px] font-semibold text-[#5A6E82]">
-                            Mini-game: <strong className="text-[#2F7D95]">{meta.miniGameShort}</strong>
+                            Mini-game: <strong className="text-[#2F7D95]">{meta.miniGameShort}</strong>{' '}
+                            · Mỗi take -{cfg.staminaCostPerTake} TL
                           </div>
                         </div>
                         <div className="shrink-0 text-right text-[10px] font-extrabold leading-tight">
-                          <div className="text-[#287D2F]">-{def.staminaCost} TL</div>
-                          {def.travelCost > 0 && (
-                            <div className="text-[#C95B3C]">${def.travelCost} đi lại</div>
+                          <div className="text-[#287D2F]">Mở -{cfg.startupStaminaCost} TL</div>
+                          {cfg.startupCost > 0 && (
+                            <div className="text-[#C95B3C]">Phí ${cfg.startupCost}</div>
                           )}
-                          {def.baseDaysCost > 0 && (
-                            <div className="text-[#1D72C8]">1–2 ngày</div>
-                          )}
+                          <div className="text-[#1D72C8]">
+                            {ctxId === 'outdoor_trip' ? '1–2 ngày' : `${cfg.timeSlotsCost} buổi`}
+                          </div>
                         </div>
                       </button>
                     );
@@ -303,57 +424,10 @@ export function SourceFilmingModal({
                 </div>
               </div>
 
-              {/* 2. Choose Source Role */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-[#1A2B3C]">
-                    2. Vai Trò Source (Xếp kề cạnh Block-Edit)
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {SELECTABLE_ROLES.map((r) => {
-                    const meta = SOURCE_ROLE_META[r];
-                    const active = role === r;
-                    return (
-                      <button
-                        key={r}
-                        type="button"
-                        id={`film-role-${r}`}
-                        onClick={() => setRole(r)}
-                        className={`rounded-xl border px-2 py-2 text-left transition ${
-                          active
-                            ? 'ring-2'
-                            : 'border-[#DCE4EE] bg-white'
-                        }`}
-                        style={
-                          active
-                            ? {
-                                backgroundColor: meta.lightBg,
-                                borderColor: meta.color,
-                                color: meta.color,
-                              }
-                            : undefined
-                        }
-                      >
-                        <div className="text-xs font-extrabold" style={{ color: meta.color }}>
-                          {meta.label}
-                        </div>
-                        <div className="mt-0.5 text-[9px] font-semibold text-[#5A6E82]">
-                          Mã {meta.shortCode}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-1 text-[10px] font-semibold text-[#5A6E82]">
-                  💡 {SOURCE_ROLE_META[role].hint}
-                </p>
-              </div>
-
-              {/* 3. Niche & Supply Tier */}
+              {/* 2. Niche & Supply Tier */}
               <div>
                 <span className="mb-1.5 block text-xs font-extrabold text-[#1A2B3C]">
-                  3. Ngành Nội Dung &amp; Vật Tư Quay
+                  2. Ngành Nội Dung &amp; Mức Vật Tư Phiên Quay
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   {unlockedNiches.map((nId) => {
@@ -409,46 +483,113 @@ export function SourceFilmingModal({
                 </div>
               </div>
 
-              {/* Cost Summary Strip */}
+              {/* Startup Cost Summary */}
               <div className="sims-panel-soft flex flex-wrap items-center justify-between gap-1.5 p-2.5 text-[11px] font-extrabold">
-                <span className="text-[#1A2B3C]">Chi phí quay:</span>
+                <span className="text-[#1A2B3C]">Phí mở phiên (1 lần):</span>
                 <div className="flex flex-wrap gap-1.5">
                   <span
                     className={`rounded-full px-2 py-0.5 ${
-                      stamina >= ctxDef.staminaCost
+                      stamina >= sessionCfg.startupStaminaCost
                         ? 'bg-[#EDF9EE] text-[#287D2F]'
                         : 'bg-[#FDF1ED] text-[#C95B3C]'
                     }`}
                   >
-                    ⚡ -{ctxDef.staminaCost} TL
-                  </span>
-                  <span className="rounded-full bg-[#FCF5EC] px-2 py-0.5 text-[#A66E38]">
-                    🍜 -{ctxDef.hungerCost} No
+                    ⚡ -{sessionCfg.startupStaminaCost} TL
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 ${
-                      creator.finances.cash >= totalCashCost
+                      creator.finances.cash >= totalStartupCost
                         ? 'bg-[#EAF3FC] text-[#1D72C8]'
                         : 'bg-[#FDF1ED] text-[#C95B3C]'
                     }`}
                   >
-                    💵 ${totalCashCost}
-                    {ctxDef.travelCost > 0 ? ` (gồm $${ctxDef.travelCost} đi lại)` : ''}
+                    💵 ${totalStartupCost}
                   </span>
-                  {daysSpent > 0 && (
-                    <span className="rounded-full bg-[#FDF1ED] px-2 py-0.5 text-[#9C3F25]">
-                      📅 Tốn {daysSpent} ngày
-                    </span>
-                  )}
+                  <span className="rounded-full bg-[#FCF5EC] px-2 py-0.5 text-[#9A5B1A]">
+                    🎥 Tối đa {sessionCfg.maxTakes} Take
+                  </span>
                 </div>
               </div>
             </>
           )}
 
-          {step === 'minigame' && (
+          {phase === 'choose_take_role' && activeBatch && (
+            <div className="space-y-3">
+              {activeBatch.completedTakes >= activeBatch.maxTakes ? (
+                <div className="rounded-2xl border border-[#BFE4C3] bg-[#EDF9EE] p-3.5 text-center">
+                  <div className="text-sm font-extrabold text-[#247A2B]">
+                    🎉 Đã hoàn tất đủ {activeBatch.maxTakes}/{activeBatch.maxTakes} Take!
+                  </div>
+                  <p className="mt-1 text-xs text-[#485C70]">
+                    Bấm nút bên dưới để cất trọn {activeBatch.capturedSources.length} Source vào Ổ
+                    Cứng ({totalOccupiedAfterSave}/{maxStorage} ô) và hậu kỳ bất cứ lúc nào.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="sims-panel-soft p-3">
+                    <div className="flex items-center justify-between text-xs font-extrabold text-[#1A2B3C]">
+                      <span>Chọn Vai Trò cho Take {activeTakeNumber}/{activeBatch.maxTakes}</span>
+                      <span className="text-[10.5px] text-[#2F7D95]">
+                        -{sessionCfg.staminaCostPerTake} TL · -{sessionCfg.hungerCostPerTake} No
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1.5">
+                      {SELECTABLE_ROLES.map((r) => {
+                        const meta = SOURCE_ROLE_META[r];
+                        const active = role === r;
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            id={`batch-role-${r}`}
+                            onClick={() => setRole(r)}
+                            className={`rounded-xl border px-2 py-2 text-left transition ${
+                              active ? 'ring-2' : 'border-[#DCE4EE] bg-white'
+                            }`}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: meta.lightBg,
+                                    borderColor: meta.color,
+                                    color: meta.color,
+                                  }
+                                : undefined
+                            }
+                          >
+                            <div className="text-xs font-extrabold" style={{ color: meta.color }}>
+                              {meta.label}
+                            </div>
+                            <div className="text-[9px] font-semibold text-[#5A6E82]">
+                              Mã {meta.shortCode}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-1.5 text-[10px] font-semibold text-[#5A6E82]">
+                      💡 {SOURCE_ROLE_META[role].hint}
+                    </p>
+                  </div>
+
+                  {!canRecordAnotherTake && (
+                    <div className="rounded-xl border border-[#E7B5A7] bg-[#FDF1ED] px-3 py-2 text-[11px] font-bold text-[#9C3F25]">
+                      {totalOccupiedAfterSave >= maxStorage
+                        ? `⚠️ Ổ cứng đã chạm trần ${maxStorage}/${maxStorage} ô. Hãy dừng & lưu phiên này.`
+                        : `⚠️ Không đủ Thể lực cho take tiếp theo (cần ${sessionCfg.staminaCostPerTake} TL). Bạn có thể bấm Dừng & Lưu để giữ các Source đã quay!`}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {phase === 'minigame' && activeBatch && (
             <div className="space-y-3">
               <div className="flex items-center justify-between rounded-xl border border-[#DCE4EE] bg-[#F4F7FA] px-3 py-2 text-[11px] font-extrabold">
-                <span className="text-[#1A2B3C]">{ctxDef.label}</span>
+                <span className="text-[#1A2B3C]">
+                  Take {activeTakeNumber}/{activeBatch.maxTakes} · {ctxDef.label}
+                </span>
                 <span
                   className="rounded-full px-2 py-0.5 text-[10px]"
                   style={{
@@ -456,19 +597,19 @@ export function SourceFilmingModal({
                     color: SOURCE_ROLE_META[role].color,
                   }}
                 >
-                  {SOURCE_ROLE_META[role].label} · {NICHE_VISUAL_META[niche].shortName}
+                  {SOURCE_ROLE_META[role].label} · {NICHE_VISUAL_META[effectiveNiche].shortName}
                 </span>
               </div>
 
               <ContextFilmingMiniGames
-                context={context}
+                context={effectiveContext}
                 creator={creator}
                 onComplete={handleMiniGameComplete}
               />
             </div>
           )}
 
-          {step === 'incident' && matchedIncident && (
+          {phase === 'incident' && matchedIncident && (
             <div className="space-y-3">
               {miniOutcome && (
                 <div className="flex items-center justify-between rounded-xl border border-[#BFE4C3] bg-[#EDF9EE] px-3 py-2 text-xs font-extrabold text-[#247A2B]">
@@ -503,9 +644,7 @@ export function SourceFilmingModal({
                       id={`btn-source-incident-opt-${idx}`}
                       onClick={() => handleResolveIncidentOption(opt)}
                       className={`flex w-full flex-col items-start rounded-xl p-3 text-left transition ${
-                        isDramaOpt
-                          ? 'sims-btn-brick'
-                          : 'sims-btn-ghost'
+                        isDramaOpt ? 'sims-btn-brick' : 'sims-btn-ghost'
                       }`}
                     >
                       {isDramaOpt && (
@@ -534,22 +673,14 @@ export function SourceFilmingModal({
             </div>
           )}
 
-          {step === 'saved' && (
+          {phase === 'batch_done' && !activeBatch && (
             <div className="space-y-3 py-2 text-center">
-              <div
-                className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border-2 text-2xl ${
-                  savedAsDrama
-                    ? 'border-[#9C3F25] bg-[#FDF1ED]'
-                    : 'border-[#46B94E] bg-[#EDF9EE]'
-                }`}
-              >
-                {savedAsDrama ? '🎬' : '💾'}
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-[#46B94E] bg-[#EDF9EE] text-2xl">
+                💾
               </div>
               <div>
                 <h3 className="text-base font-extrabold text-[#1A2B3C]">
-                  {savedAsDrama
-                    ? 'Đã Lưu Source Drama Hậu Trường!'
-                    : 'Đã Lưu Source Vào Ổ Cứng!'}
+                  Đã Cất {lastSavedCount} Source Vào Ổ Cứng!
                 </h3>
                 <p className="mt-1 text-xs text-[#5A6E82]">
                   Ổ cứng hiện có{' '}
@@ -558,20 +689,19 @@ export function SourceFilmingModal({
                   </strong>
                   .{' '}
                   {currentStorage >= 2
-                    ? 'Bạn đã đủ 2–4 Source để vào Pha Dựng Block-Edit ngay!'
-                    : 'Hãy quay thêm ít nhất 1 Source nữa để ghép thành video (cần 2–4 Source).'}
+                    ? 'Bạn có thể mở Ổ Cứng để ghép 2–4 Source vào Bảng Dựng Block-Edit ngay!'
+                    : 'Hãy quay thêm Source để đủ 2–4 Source dựng thành video hoàn chỉnh.'}
                 </p>
               </div>
-
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
-                  id="btn-source-shoot-more"
-                  disabled={isStorageFull}
-                  onClick={handleShootAnother}
+                  id="btn-batch-new-session"
+                  disabled={currentStorage >= maxStorage}
+                  onClick={() => setPhase('setup')}
                   className="sims-btn-blue rounded-xl py-2.5 text-xs font-extrabold"
                 >
-                  🎬 Quay Thêm Source
+                  🎬 Mở Phiên Mới
                 </button>
                 <button
                   type="button"
@@ -586,17 +716,45 @@ export function SourceFilmingModal({
           )}
         </div>
 
-        {/* Setup Footer CTA */}
-        {step === 'setup' && (
+        {/* Footer CTAs */}
+        {phase === 'setup' && !activeBatch && (
           <div className="border-t border-[#E6EEF6] bg-[#F8FAFC] p-3.5">
             <button
               type="button"
               id="btn-start-source-minigame"
-              disabled={!canStart}
-              onClick={() => setStep('minigame')}
+              disabled={!canStartBatch}
+              onClick={handleStartBatch}
               className="sims-btn-green w-full rounded-2xl py-3.5 text-sm font-extrabold uppercase tracking-wider"
             >
-              🎬 BẮT ĐẦU QUAY ({FILMING_CONTEXT_META[context].shortLabel}) ▶
+              🎬 MỞ PHIÊN QUAY GỘP ({sessionCfg.maxTakes} TAKE) ▶
+            </button>
+          </div>
+        )}
+
+        {phase === 'choose_take_role' && activeBatch && (
+          <div className="flex flex-col gap-2 border-t border-[#E6EEF6] bg-[#F8FAFC] p-3.5">
+            {activeBatch.completedTakes < activeBatch.maxTakes && (
+              <button
+                type="button"
+                id="btn-record-next-take"
+                disabled={!canRecordAnotherTake}
+                onClick={() => setPhase('minigame')}
+                className="sims-btn-green w-full rounded-2xl py-3 text-sm font-extrabold uppercase tracking-wider"
+              >
+                🎥 BẤM MÁY TAKE {activeTakeNumber}/{activeBatch.maxTakes} ({SOURCE_ROLE_META[role].label}) ▶
+              </button>
+            )}
+            <button
+              type="button"
+              id="btn-finish-filming-batch"
+              onClick={handleFinishAndSaveBatch}
+              className={`${
+                activeBatch.completedTakes >= activeBatch.maxTakes
+                  ? 'sims-btn-green'
+                  : 'sims-btn-blue'
+              } w-full rounded-xl py-2.5 text-xs font-extrabold`}
+            >
+              💾 Dừng &amp; Lưu vào Ổ cứng ({totalOccupiedAfterSave}/{maxStorage})
             </button>
           </div>
         )}

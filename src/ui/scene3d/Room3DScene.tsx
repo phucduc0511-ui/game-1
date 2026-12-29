@@ -1,0 +1,1264 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  DEFAULT_CHARACTER_LOOK,
+  getRoomAtmosphere,
+  getRoomConfig,
+  type RoomDoorDefinition,
+  type RoomPopupAction,
+  type RoomSlotDefinition,
+} from '@core/index';
+import type {
+  GridCoordinate,
+  MetaSaveState,
+  RoomId,
+  RoomLayout,
+  RunState,
+  TimeSlot,
+} from '@game-types/index';
+import { findPathAStar, getWalkableTiles, tileToWorld, worldToTile } from './pathfinding';
+import {
+  buildCutawayRoomShell,
+  buildNormalizedSlotProp,
+  buildRoomDoorMesh,
+  buildStylizedCharacter,
+  buildWallTrophyPlaque,
+  updateCharacterAnimation,
+  type CharacterAnimMode,
+  type CharacterRig,
+} from './proceduralBuilders';
+import {
+  MAX_SCENE_DPR,
+  TIME_SLOT_SCENE_LIGHTING,
+  TOON_PALETTE,
+  disposeObject3D,
+  stepSmoothSceneLighting,
+  type LightingRigRefs,
+} from './toonStyle';
+
+export interface Room3DSceneProps {
+  readonly runState: RunState;
+  readonly metaState?: MetaSaveState;
+  readonly onRoomAction: (action: RoomPopupAction, sourceLabel: string) => void;
+  readonly onSwitchRoom: (roomId: RoomId) => void;
+  readonly onOpenOutdoorTrip: () => void;
+}
+
+interface InteractiveEntry {
+  readonly id: string;
+  readonly kind: 'slot' | 'door' | 'trophy' | 'lamp';
+  readonly label: string;
+  readonly group: THREE.Group;
+  readonly baseScale: THREE.Vector3;
+  readonly tile: GridCoordinate;
+  readonly interactionTile: GridCoordinate;
+  readonly slot?: RoomSlotDefinition;
+  readonly door?: RoomDoorDefinition;
+  bounceTimer: number;
+  wobbleTimer: number;
+}
+
+interface SelectedPopupState {
+  readonly entryId: string;
+  readonly kind: InteractiveEntry['kind'];
+  readonly label: string;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly slot?: RoomSlotDefinition;
+  readonly door?: RoomDoorDefinition;
+}
+
+interface FloatingStatItem {
+  readonly id: string;
+  readonly text: string;
+  readonly color: string;
+  readonly x: number;
+  readonly y: number;
+  readonly offsetIdx: number;
+}
+
+interface ComicBubbleState {
+  readonly emoji: string;
+  readonly text: string;
+  readonly bg: string;
+  readonly expiresAt: number;
+}
+
+interface AmbientFxMarker {
+  readonly kind: 'zzz' | 'mist' | 'sparkle';
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly expiresAt: number;
+}
+
+function getFallbackPresetForSlot(
+  slotId: string,
+): 'desk_pc' | 'tripod_ringlight' | 'sofa_cozy' | 'bed_frame' | 'kitchen_counter' | 'fridge_unit' | 'wardrobe_mirror' | 'plant_pot' | 'bookshelf' | 'neon_sign' | 'clutter_pile' {
+  switch (slotId) {
+    case 'desk':
+      return 'desk_pc';
+    case 'tripod':
+      return 'tripod_ringlight';
+    case 'sofa':
+      return 'sofa_cozy';
+    case 'bed':
+      return 'bed_frame';
+    case 'wardrobe':
+      return 'wardrobe_mirror';
+    case 'counter':
+      return 'kitchen_counter';
+    case 'fridge':
+      return 'fridge_unit';
+    case 'clutter_desk':
+      return 'clutter_pile';
+    case 'wall_decor':
+      return 'neon_sign';
+    case 'living_decor':
+      return 'bookshelf';
+    default:
+      return 'plant_pot';
+  }
+}
+
+function getWorkAnimForAction(action: RoomPopupAction): CharacterAnimMode {
+  switch (action.actionType) {
+    case 'START_EDIT_FROM_SOURCES':
+    case 'TAKE_COURSE':
+      return 'work_desk';
+    case 'START_FILMING_BATCH':
+      return action.filmingContext === 'kitchen' ? 'work_cook' : 'work_film';
+    case 'SLEEP_NEXT_DAY':
+      return 'work_sleep';
+    case 'EAT_MEAL':
+    case 'BUY_MEAL':
+      return 'work_cook';
+    default:
+      return 'work_chill';
+  }
+}
+
+function getComicBubbleForAction(action: RoomPopupAction): {
+  readonly emoji: string;
+  readonly text: string;
+  readonly bg: string;
+} {
+  switch (action.actionType) {
+    case 'START_FILMING_BATCH':
+    case 'START_EDIT_FROM_SOURCES':
+    case 'TAKE_COURSE':
+      return { emoji: '💡', text: 'Ý tưởng!', bg: '#FFF5E0' };
+    case 'SLEEP_NEXT_DAY':
+      return { emoji: '💤', text: 'Zzz...', bg: '#EAF3FC' };
+    case 'REST':
+    case 'SOCIALIZE':
+    case 'TIDY_ROOM':
+      return { emoji: '🎵', text: 'Thư giãn', bg: '#EDF9EE' };
+    case 'EAT_MEAL':
+    case 'BUY_MEAL':
+      return { emoji: '🍜', text: 'Nạp năng lượng', bg: '#FCF5EC' };
+    default:
+      return { emoji: '✨', text: 'Sẵn sàng!', bg: '#FFFFFF' };
+  }
+}
+
+export function Room3DScene({
+  runState,
+  metaState,
+  onRoomAction,
+  onSwitchRoom,
+  onOpenOutdoorTrip,
+}: Room3DSceneProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [webglFailed, setWebglFailed] = useState(false);
+  const [selectedPopup, setSelectedPopup] = useState<SelectedPopupState | null>(null);
+  const [decorativeLampOn, setDecorativeLampOn] = useState(false);
+  const [floatingStats, setFloatingStats] = useState<ReadonlyArray<FloatingStatItem>>([]);
+  const [comicBubble, setComicBubble] = useState<ComicBubbleState | null>(null);
+  const [ambientFx, setAmbientFx] = useState<AmbientFxMarker | null>(null);
+  const [charScreenPos, setCharScreenPos] = useState<{ readonly x: number; readonly y: number }>({
+    x: 50,
+    y: 45,
+  });
+
+  const currentRoomId: RoomId = runState.wardrobeAndDecor?.currentRoomId ?? 'studio';
+  const timeSlot: TimeSlot = runState.timeSlot ?? 'morning';
+  const roomConfig = useMemo(() => getRoomConfig(currentRoomId), [currentRoomId]);
+  const atmosphere = useMemo(
+    () => getRoomAtmosphere(runState, metaState),
+    [metaState, runState],
+  );
+  const roomLayout: RoomLayout = useMemo(() => {
+    const existing = runState.wardrobeAndDecor?.roomLayouts?.[currentRoomId];
+    if (existing) return existing;
+    return {
+      roomId: currentRoomId,
+      wallColor: TOON_PALETTE.cream,
+      floorColor: '#E5CFAF',
+      slots: {},
+    };
+  }, [currentRoomId, runState.wardrobeAndDecor]);
+  const activeLook = runState.wardrobeAndDecor?.activeLook ?? DEFAULT_CHARACTER_LOOK;
+
+  // Refs shared with the requestAnimationFrame loop (zero stale closures)
+  const timeSlotRef = useRef<TimeSlot>(timeSlot);
+  timeSlotRef.current = timeSlot;
+  const decorativeLampRef = useRef<boolean>(decorativeLampOn);
+  decorativeLampRef.current = decorativeLampOn;
+  const vitalsRef = useRef(runState.creator.vitals);
+  vitalsRef.current = runState.creator.vitals;
+  const roomConfigRef = useRef(roomConfig);
+  roomConfigRef.current = roomConfig;
+
+  const interactiveMapRef = useRef<Map<string, InteractiveEntry>>(new Map());
+  const selectionRingRef = useRef<THREE.Mesh | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const pcScreenMatRef = useRef<THREE.MeshToonMaterial | null>(null);
+  const ringlightMatRef = useRef<THREE.MeshToonMaterial | null>(null);
+  const lampBulbMatsRef = useRef<THREE.MeshToonMaterial[]>([]);
+  const characterRigRef = useRef<CharacterRig | null>(null);
+
+  // Character locomotion & working animation state
+  const charStateRef = useRef<{
+    tile: GridCoordinate;
+    waypoints: GridCoordinate[];
+    animMode: CharacterAnimMode;
+    idleSeconds: number;
+    idleBehaviorUntil: number;
+    workUntil: number;
+    workTargetKind: 'pc' | 'ringlight' | 'bed' | 'fridge' | 'counter' | null;
+    faceTarget: { x: number; z: number } | null;
+    onArrival: (() => void) | null;
+  }>({
+    tile: roomConfig.spawnTile,
+    waypoints: [],
+    animMode: 'idle',
+    idleSeconds: 0,
+    idleBehaviorUntil: 0,
+    workUntil: 0,
+    workTargetKind: null,
+    faceTarget: null,
+    onArrival: null,
+  });
+
+  // Project a 3D world point to container-relative pixel coordinates
+  const projectWorldToContainer = useCallback((worldPos: THREE.Vector3) => {
+    const container = containerRef.current;
+    const camera = cameraRef.current;
+    if (!container || !camera) return { x: 180, y: 140 };
+    const projected = worldPos.clone().project(camera);
+    const width = container.clientWidth || 640;
+    const height = container.clientHeight || 360;
+    return {
+      x: ((projected.x + 1) / 2) * width,
+      y: ((-projected.y + 1) / 2) * height,
+    };
+  }, []);
+
+  const spawnFloatingStat = useCallback((text: string, color: string, offsetIdx = 0) => {
+    const id = `fstat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const rig = characterRigRef.current;
+    const pos = rig
+      ? projectWorldToContainer(
+          new THREE.Vector3(rig.root.position.x, 1.95, rig.root.position.z),
+        )
+      : { x: 240, y: 150 };
+
+    setFloatingStats((prev) => [
+      ...prev.slice(-6),
+      { id, text, color, x: pos.x, y: pos.y, offsetIdx },
+    ]);
+    window.setTimeout(() => {
+      setFloatingStats((prev) => prev.filter((item) => item.id !== id));
+    }, 1750);
+  }, [projectWorldToContainer]);
+
+  const showBubble = useCallback((emoji: string, text: string, bg: string, durationMs = 2600) => {
+    setComicBubble({ emoji, text, bg, expiresAt: performance.now() + durationMs });
+  }, []);
+
+  // Automatically spawn floating stat numbers whenever cash / stamina / hunger / stress change
+  const prevSnapshotRef = useRef<{
+    cash: number;
+    stamina: number;
+    hunger: number;
+    stress: number;
+    health: number;
+  }>({
+    cash: runState.creator.finances.cash,
+    stamina: runState.creator.vitals.stamina ?? runState.creator.vitals.energy,
+    hunger: runState.creator.vitals.hunger ?? 80,
+    stress: runState.creator.vitals.stress,
+    health: runState.creator.vitals.health,
+  });
+
+  useEffect(() => {
+    const prev = prevSnapshotRef.current;
+    const curCash = runState.creator.finances.cash;
+    const curStamina = runState.creator.vitals.stamina ?? runState.creator.vitals.energy;
+    const curHunger = runState.creator.vitals.hunger ?? 80;
+    const curStress = runState.creator.vitals.stress;
+    const curHealth = runState.creator.vitals.health;
+
+    const deltas: Array<{ text: string; color: string }> = [];
+    if (curCash !== prev.cash) {
+      const d = curCash - prev.cash;
+      deltas.push({
+        text: d > 0 ? `+$${d}` : `-$${Math.abs(d)}`,
+        color: d > 0 ? '#247A2B' : '#C95B3C',
+      });
+    }
+    if (curHunger !== prev.hunger) {
+      const d = Math.round(curHunger - prev.hunger);
+      if (Math.abs(d) >= 3) {
+        deltas.push({
+          text: `${d > 0 ? '+' : ''}${d} No`,
+          color: d > 0 ? '#A66E38' : '#7A5430',
+        });
+      }
+    }
+    if (curStamina !== prev.stamina) {
+      const d = Math.round(curStamina - prev.stamina);
+      if (Math.abs(d) >= 4) {
+        deltas.push({
+          text: `${d > 0 ? '+' : ''}${d} TL`,
+          color: d > 0 ? '#267A2D' : '#1D72C8',
+        });
+      }
+    }
+    if (curStress !== prev.stress) {
+      const d = Math.round(curStress - prev.stress);
+      if (Math.abs(d) >= 2) {
+        deltas.push({
+          text: `${d > 0 ? '+' : ''}${d} Stress`,
+          color: d < 0 ? '#2F7D95' : '#C95B3C',
+        });
+      }
+    }
+    if (curHealth !== prev.health) {
+      const d = Math.round(curHealth - prev.health);
+      if (Math.abs(d) >= 2) {
+        deltas.push({
+          text: `${d > 0 ? '+' : ''}${d} HP`,
+          color: d > 0 ? '#2F7D95' : '#C95B3C',
+        });
+      }
+    }
+
+    deltas.slice(0, 4).forEach((item, idx) => {
+      spawnFloatingStat(item.text, item.color, idx);
+    });
+
+    if (curStress >= 70 && curStress > prev.stress) {
+      showBubble('💧', 'Hơi căng thẳng...', '#FDF1ED', 2600);
+    }
+
+    prevSnapshotRef.current = {
+      cash: curCash,
+      stamina: curStamina,
+      hunger: curHunger,
+      stress: curStress,
+      health: curHealth,
+    };
+  }, [
+    runState.creator.finances.cash,
+    runState.creator.vitals.energy,
+    runState.creator.vitals.health,
+    runState.creator.vitals.hunger,
+    runState.creator.vitals.stamina,
+    runState.creator.vitals.stress,
+    showBubble,
+    spawnFloatingStat,
+  ]);
+
+  // Clear popup whenever room changes
+  useEffect(() => {
+    setSelectedPopup(null);
+  }, [currentRoomId]);
+
+  // Rebuild Three.js scene cleanly when room, clutter, decor, trophies, or look changes
+  const lookKey = JSON.stringify(activeLook);
+  const layoutKey = JSON.stringify(roomLayout);
+  const trophyKey = atmosphere.trophies.map((t) => t.id).join(',');
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'default',
+      });
+    } catch {
+      setWebglFailed(true);
+      return;
+    }
+
+    const width = Math.max(container.clientWidth, 320);
+    const height = Math.max(container.clientHeight, 220);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
+
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(TIME_SLOT_SCENE_LIGHTING[timeSlotRef.current].backgroundColor);
+
+    // 3/4 Cutaway Dollhouse Perspective Camera
+    const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 60);
+    camera.position.set(8.6, 8.8, 8.8);
+    camera.lookAt(0, 0.65, 0);
+    cameraRef.current = camera;
+
+    // 4-Slot Lighting Rig
+    const hemiLight = new THREE.HemisphereLight('#FFF7E8', '#D6B796', 0.78);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#FFEFC8', 1.25);
+    sunLight.position.set(-8, 9, 6);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.camera.far = 26;
+    const d = 6.5;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0012;
+    scene.add(sunLight);
+
+    const deskLampLight = new THREE.PointLight('#FFCF86', 0, 8.5, 1.4);
+    deskLampLight.position.set(-1.5, 2.2, -1.8);
+    scene.add(deskLampLight);
+
+    const ringPointLight = new THREE.PointLight('#FFE7BC', 0, 7.5, 1.5);
+    ringPointLight.position.set(2.0, 2.1, -1.2);
+    scene.add(ringPointLight);
+
+    // Build 3/4 Cutaway Room Shell
+    const shell = buildCutawayRoomShell(roomConfig, roomLayout);
+    scene.add(shell.group);
+
+    const lightingRig: LightingRigRefs = {
+      scene,
+      sunLight,
+      hemiLight,
+      deskLampLight,
+      ringPointLight,
+      windowGlassMat: shell.windowGlassMat,
+    };
+    stepSmoothSceneLighting(lightingRig, timeSlotRef.current, 1, {
+      decorativeLampOn: decorativeLampRef.current,
+      ringlightBoost: false,
+      instant: true,
+    });
+
+    // Selection Highlight Ring (moves underneath selected furniture)
+    const selectionRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.72, 24),
+      new THREE.MeshBasicMaterial({
+        color: TOON_PALETTE.green,
+        side: THREE.DoubleSide,
+      }),
+    );
+    selectionRing.rotation.x = -Math.PI / 2;
+    selectionRing.position.y = 0.035;
+    selectionRing.visible = false;
+    selectionRing.userData = { isInkOutline: true };
+    scene.add(selectionRing);
+    selectionRingRef.current = selectionRing;
+
+    // Populate Interactive Room Furniture from `roomConfig.ts` via `normalizeModelToSlot()`
+    const interactiveMap = new Map<string, InteractiveEntry>();
+    pcScreenMatRef.current = null;
+    ringlightMatRef.current = null;
+    lampBulbMatsRef.current = [];
+
+    const tagInteractive = (obj: THREE.Object3D, entryId: string) => {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && !child.userData?.isInkOutline) {
+          child.userData = { ...child.userData, interactiveId: entryId };
+        }
+      });
+    };
+
+    for (const slot of roomConfig.slots) {
+      // Hide clutter slot when room is clean or already tidied today
+      if (slot.slotId === 'clutter_desk' && !atmosphere.canTidyClutter) {
+        continue;
+      }
+
+      const placed = roomLayout.slots[slot.slotId];
+      const itemId = placed?.itemId ?? slot.defaultItemId;
+      const built = buildNormalizedSlotProp({
+        itemId,
+        fallbackPreset: getFallbackPresetForSlot(slot.slotId),
+        customColor: placed?.color,
+        overrideSize:
+          slot.slotId === 'clutter_desk'
+            ? { width: 0.75, height: 0.35, depth: 0.65 }
+            : slot.slotId === 'wardrobe'
+              ? { width: 1.4, height: 1.8, depth: 0.75 }
+              : undefined,
+      });
+
+      const worldPos = tileToWorld(slot.tile, roomConfig.gridSize);
+      const holder = new THREE.Group();
+      holder.position.set(worldPos.x, 0, worldPos.z);
+
+      // Wall-mounted decor sits slightly elevated on back wall
+      if (slot.slotId === 'wall_decor') {
+        holder.position.set(worldPos.x, 1.55, -3.72);
+      } else if (slot.slotId === 'wardrobe') {
+        holder.rotation.y = Math.PI / 2;
+      } else if (slot.slotId === 'tripod') {
+        holder.rotation.y = -Math.PI * 0.25;
+      }
+
+      holder.add(built.group);
+      scene.add(holder);
+
+      if (built.pcScreenMat) pcScreenMatRef.current = built.pcScreenMat;
+      if (built.ringlightMat) ringlightMatRef.current = built.ringlightMat;
+      if (built.lampBulbMat) lampBulbMatsRef.current.push(built.lampBulbMat);
+
+      const entryId = `slot:${slot.slotId}`;
+      tagInteractive(holder, entryId);
+      interactiveMap.set(entryId, {
+        id: entryId,
+        kind: 'slot',
+        label: slot.label,
+        group: holder,
+        baseScale: holder.scale.clone(),
+        tile: slot.tile,
+        interactionTile: slot.interactionTile,
+        slot,
+        bounceTimer: 0,
+        wobbleTimer: 0,
+      });
+    }
+
+    // Room Doors (including Living Room Front Door -> Outdoor Trip)
+    for (const door of roomConfig.doors) {
+      const doorMesh = buildRoomDoorMesh(door);
+      const worldPos = tileToWorld(door.tile, roomConfig.gridSize);
+      const holder = new THREE.Group();
+      holder.position.set(worldPos.x, 0, worldPos.z);
+      if (door.tile.col === 7) {
+        holder.rotation.y = -Math.PI / 2;
+        holder.position.x = 3.85;
+      } else if (door.tile.col === 0) {
+        holder.rotation.y = Math.PI / 2;
+        holder.position.x = -3.85;
+      } else if (door.tile.row === 0) {
+        holder.position.z = -3.85;
+      } else if (door.tile.row === 7) {
+        holder.position.z = 3.85;
+      }
+      holder.add(doorMesh);
+      scene.add(holder);
+
+      const entryId = `door:${door.doorId}`;
+      tagInteractive(holder, entryId);
+      interactiveMap.set(entryId, {
+        id: entryId,
+        kind: 'door',
+        label: door.label,
+        group: holder,
+        baseScale: holder.scale.clone(),
+        tile: door.tile,
+        interactionTile: door.interactionTile,
+        door,
+        bounceTimer: 0,
+        wobbleTimer: 0,
+      });
+    }
+
+    // Playful Wall Trophy / Silver Play Button (clickable -> wobble & sparkle!)
+    const trophyPlaque = buildWallTrophyPlaque(atmosphere.trophies);
+    const trophyHolder = new THREE.Group();
+    trophyHolder.position.set(2.15, 1.85, -3.82);
+    trophyHolder.add(trophyPlaque);
+    scene.add(trophyHolder);
+    const trophyLabel =
+      atmosphere.trophies[atmosphere.trophies.length - 1]?.label ??
+      'Bảng Thành Tích Creator (Nút Bạc tương lai)';
+    tagInteractive(trophyHolder, 'toy:trophy');
+    interactiveMap.set('toy:trophy', {
+      id: 'toy:trophy',
+      kind: 'trophy',
+      label: trophyLabel,
+      group: trophyHolder,
+      baseScale: trophyHolder.scale.clone(),
+      tile: { row: 0, col: 6 },
+      interactionTile: { row: 1, col: 6 },
+      bounceTimer: 0,
+      wobbleTimer: 0,
+    });
+
+    // Playful Corner Decorative Lamp (clickable -> toggle warm light ON/OFF!)
+    const cornerLampBuilt = buildNormalizedSlotProp({
+      fallbackPreset: 'floor_lamp',
+      overrideSize: { width: 0.62, height: 1.55, depth: 0.62 },
+    });
+    const lampHolder = new THREE.Group();
+    lampHolder.position.set(-3.2, 0, -3.2);
+    lampHolder.add(cornerLampBuilt.group);
+    scene.add(lampHolder);
+    if (cornerLampBuilt.lampBulbMat) {
+      lampBulbMatsRef.current.push(cornerLampBuilt.lampBulbMat);
+    }
+    tagInteractive(lampHolder, 'toy:lamp');
+    interactiveMap.set('toy:lamp', {
+      id: 'toy:lamp',
+      kind: 'lamp',
+      label: 'Đèn Góc Trang Trí',
+      group: lampHolder,
+      baseScale: lampHolder.scale.clone(),
+      tile: { row: 0, col: 0 },
+      interactionTile: { row: 1, col: 1 },
+      bounceTimer: 0,
+      wobbleTimer: 0,
+    });
+
+    interactiveMapRef.current = interactiveMap;
+
+    // Stylized 3D Character placed at spawnTile
+    const charRig = buildStylizedCharacter(activeLook);
+    const spawnPos = tileToWorld(roomConfig.spawnTile, roomConfig.gridSize);
+    charRig.root.position.set(spawnPos.x, 0, spawnPos.z);
+    scene.add(charRig.root);
+    characterRigRef.current = charRig;
+
+    charStateRef.current = {
+      tile: roomConfig.spawnTile,
+      waypoints: [],
+      animMode: 'idle',
+      idleSeconds: 0,
+      idleBehaviorUntil: 0,
+      workUntil: 0,
+      workTargetKind: null,
+      faceTarget: null,
+      onArrival: null,
+    };
+
+    // Raycaster & gentle orbit tilt on drag
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos: { x: number; y: number } | null = null;
+    let isDraggingCamera = false;
+    let cameraOrbitAngle = Math.PI * 0.25; // centered 3/4 view
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+      isDraggingCamera = false;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!pointerDownPos) return;
+      const dx = e.clientX - pointerDownPos.x;
+      const dy = e.clientY - pointerDownPos.y;
+      if (Math.hypot(dx, dy) > 8) {
+        isDraggingCamera = true;
+        cameraOrbitAngle = Math.max(
+          Math.PI * 0.14,
+          Math.min(Math.PI * 0.36, cameraOrbitAngle - dx * 0.004),
+        );
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const wasDrag = isDraggingCamera;
+      pointerDownPos = null;
+      isDraggingCamera = false;
+      if (wasDrag) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObjects(scene.children, true);
+      let hitId: string | null = null;
+      for (const hit of hits) {
+        const candidate = hit.object.userData?.interactiveId as string | undefined;
+        if (candidate) {
+          hitId = candidate;
+          break;
+        }
+      }
+
+      if (!hitId) {
+        // Clicked outside interactive objects -> cancel popup and stay put
+        setSelectedPopup(null);
+        selectionRing.visible = false;
+        return;
+      }
+
+      const entry = interactiveMap.get(hitId);
+      if (!entry) return;
+
+      // Squash & stretch bounce feedback immediately on tap!
+      entry.bounceTimer = 0.42;
+
+      if (entry.kind === 'trophy') {
+        entry.wobbleTimer = 0.9;
+        setSelectedPopup(null);
+        selectionRing.visible = false;
+        const scr = projectWorldToContainer(
+          new THREE.Vector3(entry.group.position.x, entry.group.position.y + 0.35, entry.group.position.z),
+        );
+        setAmbientFx({
+          kind: 'sparkle',
+          screenX: scr.x,
+          screenY: scr.y,
+          expiresAt: performance.now() + 1400,
+        });
+        spawnFloatingStat(`🏆 ${entry.label}`, '#A66E38', 0);
+        return;
+      }
+
+      if (entry.kind === 'lamp') {
+        setSelectedPopup(null);
+        selectionRing.visible = false;
+        setDecorativeLampOn((prev) => {
+          const next = !prev;
+          spawnFloatingStat(next ? '💡 Bật đèn ấm' : '🌙 Tắt đèn góc', '#A66E38', 0);
+          return next;
+        });
+        return;
+      }
+
+      // Highlight selected furniture & show pop-up menu right beside it
+      selectionRing.position.set(entry.group.position.x, 0.04, entry.group.position.z);
+      selectionRing.visible = true;
+
+      const worldAnchor = new THREE.Vector3(
+        entry.group.position.x,
+        entry.kind === 'door' ? 1.4 : 1.25,
+        entry.group.position.z,
+      );
+      const scr = projectWorldToContainer(worldAnchor);
+      const clampedX = Math.max(115, Math.min(rect.width - 115, scr.x));
+      const clampedY = Math.max(90, Math.min(rect.height - 90, scr.y));
+
+      setSelectedPopup({
+        entryId: entry.id,
+        kind: entry.kind,
+        label: entry.label,
+        screenX: clampedX,
+        screenY: clampedY,
+        slot: entry.slot,
+        door: entry.door,
+      });
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    // ResizeObserver for crisp landscape/portrait mobile & desktop adaptation
+    const resizeObserver = new ResizeObserver(() => {
+      const nextW = Math.max(container.clientWidth, 240);
+      const nextH = Math.max(container.clientHeight, 180);
+      camera.aspect = nextW / nextH;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
+      renderer.setSize(nextW, nextH);
+    });
+    resizeObserver.observe(container);
+
+    // Main Render & Animation Loop
+    let rafId = 0;
+    let lastTime = performance.now();
+    let elapsedSec = 0;
+    let hudSyncAccum = 0;
+
+    const animate = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      elapsedSec += dt;
+
+      // 1. Camera smooth 3/4 orbit
+      const radius = 12.2;
+      const targetCamX = Math.cos(cameraOrbitAngle) * radius;
+      const targetCamZ = Math.sin(cameraOrbitAngle) * radius;
+      camera.position.x += (targetCamX - camera.position.x) * Math.min(1, dt * 6);
+      camera.position.z += (targetCamZ - camera.position.z) * Math.min(1, dt * 6);
+      camera.lookAt(0, 0.72, 0);
+
+      // 2. Smooth 4-slot lighting + working object visual reactions
+      const cState = charStateRef.current;
+      const isWorkingNow = now < cState.workUntil;
+      const lightingPreset = TIME_SLOT_SCENE_LIGHTING[timeSlotRef.current];
+
+      stepSmoothSceneLighting(lightingRig, timeSlotRef.current, dt, {
+        decorativeLampOn: decorativeLampRef.current,
+        ringlightBoost: isWorkingNow && cState.workTargetKind === 'ringlight',
+      });
+
+      // PC Monitor flash when working at desk or glowing softly at night
+      if (pcScreenMatRef.current) {
+        const pcFlash =
+          isWorkingNow && cState.workTargetKind === 'pc'
+            ? 0.55 + Math.abs(Math.sin(elapsedSec * 12)) * 0.55
+            : lightingPreset.pcScreenGlow;
+        pcScreenMatRef.current.emissiveIntensity = pcFlash;
+      }
+
+      // Ringlight glow when filming or at night
+      if (ringlightMatRef.current) {
+        const ringGlow =
+          isWorkingNow && cState.workTargetKind === 'ringlight'
+            ? 1.15
+            : lightingPreset.ringlightGlow;
+        ringlightMatRef.current.emissiveIntensity = ringGlow;
+      }
+
+      // Desk/Corner lamps emissive bulb
+      const lampOn = lightingPreset.indoorLampsOn || decorativeLampRef.current;
+      for (const lMat of lampBulbMatsRef.current) {
+        lMat.emissiveIntensity = lampOn ? 0.95 : 0.1;
+      }
+
+      // 3. Interactive Object Squash & Stretch + Trophy Wobble
+      for (const entry of interactiveMap.values()) {
+        if (entry.bounceTimer > 0) {
+          entry.bounceTimer = Math.max(0, entry.bounceTimer - dt);
+          const t = 1 - entry.bounceTimer / 0.42;
+          const wave = Math.sin(t * Math.PI * 2) * (1 - t) * 0.22;
+          entry.group.scale.set(
+            entry.baseScale.x * (1 - wave * 0.5),
+            entry.baseScale.y * (1 + wave),
+            entry.baseScale.z * (1 - wave * 0.5),
+          );
+          if (entry.bounceTimer === 0) {
+            entry.group.scale.copy(entry.baseScale);
+          }
+        }
+        if (entry.wobbleTimer > 0) {
+          entry.wobbleTimer = Math.max(0, entry.wobbleTimer - dt);
+          entry.group.rotation.z =
+            Math.sin(entry.wobbleTimer * 28) * 0.16 * (entry.wobbleTimer / 0.9);
+          if (entry.wobbleTimer === 0) {
+            entry.group.rotation.z = 0;
+          }
+        }
+      }
+
+      // Pulse selection ring gently
+      if (selectionRing.visible) {
+        const s = 1 + Math.sin(elapsedSec * 5) * 0.08;
+        selectionRing.scale.set(s, s, 1);
+      }
+
+      // 4. Character A* Walking & >6s Idle Autonomy
+      if (cState.waypoints.length > 0) {
+        cState.idleSeconds = 0;
+        const nextTile = cState.waypoints[0]!;
+        const targetW = tileToWorld(nextTile, roomConfigRef.current.gridSize);
+        const dx = targetW.x - charRig.root.position.x;
+        const dz = targetW.z - charRig.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        const speed = 3.1;
+
+        if (dist < 0.06) {
+          charRig.root.position.x = targetW.x;
+          charRig.root.position.z = targetW.z;
+          cState.tile = nextTile;
+          cState.waypoints.shift();
+
+          if (cState.waypoints.length === 0) {
+            if (cState.faceTarget) {
+              const fdx = cState.faceTarget.x - charRig.root.position.x;
+              const fdz = cState.faceTarget.z - charRig.root.position.z;
+              charRig.root.rotation.y = Math.atan2(fdx, fdz);
+              cState.faceTarget = null;
+            }
+            if (cState.onArrival) {
+              const cb = cState.onArrival;
+              cState.onArrival = null;
+              cb();
+            } else {
+              cState.animMode = 'idle';
+            }
+          }
+        } else {
+          const step = Math.min(dist, speed * dt);
+          charRig.root.position.x += (dx / dist) * step;
+          charRig.root.position.z += (dz / dist) * step;
+          const desiredYaw = Math.atan2(dx, dz);
+          charRig.root.rotation.y = desiredYaw;
+          cState.animMode = 'walk';
+        }
+      } else if (isWorkingNow) {
+        cState.idleSeconds = 0;
+      } else {
+        // Finished work -> return to idle
+        if (cState.animMode.startsWith('work_')) {
+          cState.animMode = 'idle';
+          cState.workTargetKind = null;
+        }
+
+        // Autonomous idle behavior after > 6 seconds idle
+        cState.idleSeconds += dt;
+        if (now > cState.idleBehaviorUntil && cState.idleSeconds >= 6.0) {
+          cState.idleSeconds = 0;
+          const v = vitalsRef.current;
+          const staminaVal = v.stamina ?? v.energy;
+          const roll = Math.random();
+
+          if (v.stress >= 60 || staminaVal <= 30) {
+            cState.animMode = roll < 0.55 ? 'idle_yawn' : 'idle_stretch';
+            cState.idleBehaviorUntil = now + 3400;
+            showBubble(
+              cState.animMode === 'idle_yawn' ? '🥱' : '💧',
+              cState.animMode === 'idle_yawn' ? 'Buồn ngủ quá...' : 'Mỏi vai quá!',
+              '#FDF1ED',
+              2800,
+            );
+          } else if (roll < 0.36) {
+            // Gentle stroll to a random walkable tile
+            const tiles = getWalkableTiles(roomConfigRef.current);
+            const randomTile = tiles[Math.floor(Math.random() * tiles.length)];
+            if (randomTile) {
+              const curTile = worldToTile(
+                charRig.root.position.x,
+                charRig.root.position.z,
+                roomConfigRef.current.gridSize,
+              );
+              cState.waypoints = [...findPathAStar(roomConfigRef.current, curTile, randomTile)];
+            }
+            cState.idleBehaviorUntil = now + 4500;
+          } else if (roll < 0.72) {
+            cState.animMode = 'idle_phone';
+            cState.idleBehaviorUntil = now + 3600;
+            showBubble('📱', 'Check comment...', '#EAF3FC', 2500);
+          } else {
+            cState.animMode = 'idle_stretch';
+            cState.idleBehaviorUntil = now + 3000;
+            showBubble('🎵', 'Vươn vai nào!', '#EDF9EE', 2400);
+          }
+        } else if (
+          now > cState.idleBehaviorUntil &&
+          (cState.animMode === 'idle_phone' ||
+            cState.animMode === 'idle_stretch' ||
+            cState.animMode === 'idle_yawn')
+        ) {
+          cState.animMode = 'idle';
+        }
+      }
+
+      updateCharacterAnimation(charRig, cState.animMode, elapsedSec);
+
+      // Sync projected head coordinates for comic bubble (~15Hz to keep React ultra-light)
+      hudSyncAccum += dt;
+      if (hudSyncAccum >= 0.065) {
+        hudSyncAccum = 0;
+        const headScreen = projectWorldToContainer(
+          new THREE.Vector3(charRig.root.position.x, 1.85, charRig.root.position.z),
+        );
+        setCharScreenPos(headScreen);
+      }
+
+      renderer.render(scene, camera);
+      rafId = window.requestAnimationFrame(animate);
+    };
+
+    rafId = window.requestAnimationFrame(animate);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      disposeObject3D(scene);
+      renderer.dispose();
+    };
+  }, [
+    atmosphere.canTidyClutter,
+    currentRoomId,
+    layoutKey,
+    lookKey,
+    projectWorldToContainer,
+    roomConfig,
+    roomLayout,
+    showBubble,
+    spawnFloatingStat,
+    trophyKey,
+  ]);
+
+  // Execute a chosen popup action: A* walk -> working object reaction + bubble -> dispatch/open modal
+  const handleSelectPopupAction = (action: RoomPopupAction) => {
+    const popup = selectedPopup;
+    if (!popup) return;
+    const entry = interactiveMapRef.current.get(popup.entryId);
+    setSelectedPopup(null);
+    if (selectionRingRef.current) selectionRingRef.current.visible = false;
+
+    const rig = characterRigRef.current;
+    if (!entry || !rig) {
+      onRoomAction(action, popup.label);
+      return;
+    }
+
+    const startTile = worldToTile(
+      rig.root.position.x,
+      rig.root.position.z,
+      roomConfig.gridSize,
+    );
+    const path = findPathAStar(roomConfig, startTile, entry.interactionTile);
+    const targetWorld = tileToWorld(entry.tile, roomConfig.gridSize);
+
+    const triggerArrival = () => {
+      const workMode = getWorkAnimForAction(action);
+      charStateRef.current.animMode = workMode;
+      charStateRef.current.workUntil = performance.now() + 2400;
+
+      // Furniture-specific working visual feedback
+      if (entry.slot?.slotId === 'desk') {
+        charStateRef.current.workTargetKind = 'pc';
+      } else if (entry.slot?.slotId === 'tripod') {
+        charStateRef.current.workTargetKind = 'ringlight';
+      } else if (entry.slot?.slotId === 'bed') {
+        charStateRef.current.workTargetKind = 'bed';
+        const scr = projectWorldToContainer(
+          new THREE.Vector3(entry.group.position.x, 1.0, entry.group.position.z),
+        );
+        setAmbientFx({ kind: 'zzz', screenX: scr.x, screenY: scr.y, expiresAt: performance.now() + 2600 });
+      } else if (entry.slot?.slotId === 'fridge') {
+        charStateRef.current.workTargetKind = 'fridge';
+        const scr = projectWorldToContainer(
+          new THREE.Vector3(entry.group.position.x, 1.15, entry.group.position.z),
+        );
+        setAmbientFx({ kind: 'mist', screenX: scr.x, screenY: scr.y, expiresAt: performance.now() + 2200 });
+      } else if (entry.slot?.slotId === 'clutter_desk') {
+        const scr = projectWorldToContainer(
+          new THREE.Vector3(entry.group.position.x, 0.55, entry.group.position.z),
+        );
+        setAmbientFx({ kind: 'sparkle', screenX: scr.x, screenY: scr.y, expiresAt: performance.now() + 1600 });
+      } else {
+        charStateRef.current.workTargetKind = null;
+      }
+
+      const bubble = getComicBubbleForAction(action);
+      showBubble(bubble.emoji, bubble.text, bubble.bg, 2500);
+      onRoomAction(action, popup.label);
+    };
+
+    charStateRef.current.faceTarget = targetWorld;
+    if (path.length === 0) {
+      triggerArrival();
+    } else {
+      charStateRef.current.waypoints = [...path];
+      charStateRef.current.onArrival = triggerArrival;
+    }
+  };
+
+  // Execute Door walk (switch interior room OR Front Door -> Outdoor Trip)
+  const handleSelectDoorAction = (door: RoomDoorDefinition) => {
+    const popup = selectedPopup;
+    const entry = popup ? interactiveMapRef.current.get(popup.entryId) : undefined;
+    setSelectedPopup(null);
+    if (selectionRingRef.current) selectionRingRef.current.visible = false;
+
+    const executeDoor = () => {
+      if (door.opensOutdoorTrip || door.targetRoomId === null) {
+        showBubble('🌄', 'Đi Ngoại Cảnh!', '#EDF9EE', 2200);
+        onOpenOutdoorTrip();
+      } else {
+        onSwitchRoom(door.targetRoomId);
+      }
+    };
+
+    const rig = characterRigRef.current;
+    if (!entry || !rig) {
+      executeDoor();
+      return;
+    }
+
+    const startTile = worldToTile(
+      rig.root.position.x,
+      rig.root.position.z,
+      roomConfig.gridSize,
+    );
+    const path = findPathAStar(roomConfig, startTile, entry.interactionTile);
+    if (path.length === 0) {
+      executeDoor();
+    } else {
+      charStateRef.current.faceTarget = tileToWorld(entry.tile, roomConfig.gridSize);
+      charStateRef.current.waypoints = [...path];
+      charStateRef.current.onArrival = executeDoor;
+    }
+  };
+
+  if (webglFailed) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[#FAF3E8] p-6 text-center">
+        <div className="sims-panel max-w-sm p-4">
+          <p className="text-sm font-extrabold text-[#1A2B3C]">
+            Thiết bị chưa hỗ trợ WebGL 3D
+          </p>
+          <p className="mt-1 text-xs text-[#5A6E82]">
+            Hãy gạt công tắc <strong>2D | 3D</strong> ở góc trên để chuyển sang bản đồ 2D Dollhouse!
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const nowMs = performance.now();
+  const activeBubble = comicBubble && comicBubble.expiresAt > nowMs ? comicBubble : null;
+  const activeAmbientFx = ambientFx && ambientFx.expiresAt > nowMs ? ambientFx : null;
+
+  return (
+    <div className="relative h-full w-full overflow-hidden select-none bg-[#FAF3E8]">
+      {/* WebGL Canvas Container */}
+      <div
+        ref={containerRef}
+        id="room-3d-canvas-host"
+        className="h-full w-full cursor-pointer touch-none"
+      />
+
+      {/* Ambient Working Particle Overlays (Bed Zzz / Fridge Cold Mist / Trophy Sparkles) */}
+      {activeAmbientFx && (
+        <div
+          className="pointer-events-none absolute z-10"
+          style={{ left: activeAmbientFx.screenX, top: activeAmbientFx.screenY }}
+        >
+          {activeAmbientFx.kind === 'zzz' && (
+            <div className="animate-zzz-drift rounded-full border border-[#B9D6F2] bg-white/90 px-2 py-0.5 text-xs font-extrabold text-[#1D72C8] shadow-xs">
+              Zzz 💤
+            </div>
+          )}
+          {activeAmbientFx.kind === 'mist' && (
+            <div className="animate-float-stat rounded-full border border-[#B4D8E3] bg-[#ECF6F9]/95 px-2.5 py-0.5 text-[11px] font-extrabold text-[#2F7D95] shadow-xs">
+              ❄️ Khói lạnh mát rượi
+            </div>
+          )}
+          {activeAmbientFx.kind === 'sparkle' && (
+            <div className="animate-float-stat rounded-full border border-[#E2BA91] bg-[#FFF8EB]/95 px-2.5 py-0.5 text-xs font-extrabold text-[#A66E38] shadow-xs">
+              ✦ ★ ✨
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Comic Expression Bubble above Character's Head */}
+      {activeBubble && (
+        <div
+          className="animate-bubble-pop pointer-events-none absolute z-10 -translate-x-1/2"
+          style={{
+            left: charScreenPos.x,
+            top: Math.max(46, charScreenPos.y - 36),
+          }}
+        >
+          <div
+            className="flex items-center gap-1 whitespace-nowrap rounded-2xl border-2 border-[#2E1E16] px-2.5 py-1 text-[11px] font-extrabold text-[#1A2B3C] shadow-sm"
+            style={{ backgroundColor: activeBubble.bg }}
+          >
+            <span>{activeBubble.emoji}</span>
+            <span>{activeBubble.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Stat Numbers (+25 No, -$12, -10 Stress, ...) */}
+      {floatingStats.map((item) => (
+        <div
+          key={item.id}
+          className="animate-float-stat pointer-events-none absolute z-20 whitespace-nowrap rounded-full border-2 border-[#2E1E16] bg-white px-2.5 py-0.5 text-xs font-extrabold shadow-sm"
+          style={{
+            left: item.x + (item.offsetIdx % 2 === 0 ? -12 : 14),
+            top: Math.max(54, item.y - 16 - item.offsetIdx * 22),
+            color: item.color,
+          }}
+        >
+          {item.text}
+        </div>
+      ))}
+
+      {/* Contextual Pop-up Action Menu Right Beside Selected 3D Furniture / Door */}
+      {selectedPopup && (
+        <div
+          className="animate-bubble-pop absolute z-30 w-[215px] -translate-x-1/2 -translate-y-1/2"
+          style={{ left: selectedPopup.screenX, top: selectedPopup.screenY }}
+        >
+          <div className="rounded-2xl border-2 border-[#2E1E16] bg-[#FFFFFF] p-2.5 shadow-lg">
+            <div className="mb-1.5 flex items-center justify-between gap-1 border-b border-[#E6EEF6] pb-1">
+              <span className="truncate text-[11px] font-extrabold text-[#1A2B3C]">
+                {selectedPopup.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPopup(null);
+                  if (selectionRingRef.current) selectionRingRef.current.visible = false;
+                }}
+                className="rounded-md px-1 text-[10px] font-bold text-[#5A6E82] hover:bg-[#F4F7FA]"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {selectedPopup.slot?.actions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  id={`popup-3d-act-${act.id}`}
+                  onClick={() => handleSelectPopupAction(act)}
+                  className={`w-full rounded-xl px-2.5 py-1.5 text-left text-[11px] font-extrabold transition ${
+                    act.actionType === 'START_FILMING_BATCH' ||
+                    act.actionType === 'SLEEP_NEXT_DAY'
+                      ? 'sims-btn-green'
+                      : act.actionType === 'TIDY_ROOM'
+                        ? 'sims-btn-warm'
+                        : 'sims-btn-blue'
+                  }`}
+                >
+                  {act.label}
+                </button>
+              ))}
+
+              {selectedPopup.door && (
+                <button
+                  type="button"
+                  id={`popup-3d-door-${selectedPopup.door.doorId}`}
+                  onClick={() => handleSelectDoorAction(selectedPopup.door!)}
+                  className={`w-full rounded-xl px-2.5 py-2 text-left text-[11px] font-extrabold ${
+                    selectedPopup.door.opensOutdoorTrip ? 'sims-btn-green' : 'sims-btn-blue'
+                  }`}
+                >
+                  {selectedPopup.door.opensOutdoorTrip
+                    ? '🌄 Mở màn Đi Quay Ngoại Cảnh ▶'
+                    : `🚪 ${selectedPopup.door.label} ▶`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Bottom-Center Room Caption & Tip Pill */}
+      <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-[#D8E2EE] bg-white/90 px-3 py-1 text-[10px] font-bold text-[#485C70] shadow-xs backdrop-blur-xs md:inline-flex">
+        <span className="font-extrabold text-[#1A2B3C]">{roomConfig.name}</span>
+        <span>·</span>
+        <span>{atmosphere.lighting.label}</span>
+        <span>·</span>
+        <span className="text-[#2F7D95]">Chạm đồ vật để tương tác · Kéo nhẹ để xoay góc</span>
+      </div>
+    </div>
+  );
+}
