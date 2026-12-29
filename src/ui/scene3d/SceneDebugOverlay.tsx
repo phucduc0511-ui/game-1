@@ -228,7 +228,7 @@ export function SceneDebugOverlay() {
   return (
     <div
       id="scene-debug-overlay"
-      className="pointer-events-auto fixed bottom-16 left-2 z-[70] max-w-[330px] rounded-xl border border-[#46B94E]/60 bg-[#0F172A]/88 p-2 font-mono text-[10px] leading-snug text-[#E2E8F0] shadow-xl backdrop-blur-md"
+      className="pointer-events-auto fixed bottom-[96px] left-2 z-[70] max-h-[168px] max-w-[260px] overflow-y-auto rounded-xl border border-[#46B94E]/60 bg-[#0F172A]/88 p-2 font-mono text-[9.5px] leading-snug text-[#E2E8F0] shadow-xl backdrop-blur-md"
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-1">
         <span className="font-bold text-[#86EFAC]">🛠 3D Debug (?debug=1)</span>

@@ -200,10 +200,10 @@ export function TopLeftClockTimelineHud({
         <div className="mt-1 flex items-center justify-between text-[9px] font-bold text-[#5A6E82]">
           <span className="truncate">
             {activeMilestone
-              ? `Ngày ${activeMilestone.day}: ${activeMilestone.label}`
-              : `Mốc tháng: 🏠 N28 Tiền nhà (-$${creator.finances.monthlyUpkeep})${
+              ? `N${activeMilestone.day}: ${activeMilestone.label}`
+              : `🏠 N28: -$${creator.finances.monthlyUpkeep}${
                   runState.acceptedBookingOffers.length > 0
-                    ? ` · 💼 ${runState.acceptedBookingOffers.length} Booking`
+                    ? ` · 💼 ${runState.acceptedBookingOffers.length}`
                     : ''
                 }`}
           </span>

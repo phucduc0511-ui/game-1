@@ -813,6 +813,7 @@ export function Room3DScene({
       } else if (door.tile.row === 0) {
         holder.position.z = -3.85;
       } else if (door.tile.row === 7) {
+        holder.rotation.y = Math.PI;
         holder.position.z = 3.85;
       }
       holder.add(doorMesh);
@@ -1118,12 +1119,14 @@ export function Room3DScene({
 
       const worldAnchor = new THREE.Vector3(
         entry.group.position.x,
-        entry.kind === 'door' ? 1.4 : 1.25,
+        entry.kind === 'door' ? 0.95 : 1.25,
         entry.group.position.z,
       );
       const scr = projectWorldToContainer(worldAnchor);
-      const clampedX = Math.max(115, Math.min(rect.width - 115, scr.x));
-      const clampedY = Math.max(90, Math.min(rect.height - 90, scr.y));
+      const safePadX = Math.min(rect.width * 0.44, 155);
+      const safePadY = Math.min(rect.height * 0.36, 118);
+      const clampedX = Math.max(safePadX, Math.min(rect.width - safePadX, scr.x));
+      const clampedY = Math.max(safePadY, Math.min(rect.height - safePadY, scr.y));
 
       setSelectedPopup({
         entryId: entry.id,
@@ -1644,7 +1647,7 @@ export function Room3DScene({
       {/* Contextual Pop-up Action Menu Right Beside Selected 3D Furniture / Door */}
       {selectedPopup && (
         <div
-          className="animate-bubble-pop absolute z-30 w-[235px] -translate-x-1/2 -translate-y-1/2"
+          className="animate-bubble-pop absolute z-40 w-[228px] -translate-x-1/2 -translate-y-1/2"
           style={{ left: selectedPopup.screenX, top: selectedPopup.screenY }}
         >
           <div className="rounded-2xl border-2 border-[#2E1E16] bg-[#FFFFFF] p-2.5 shadow-lg">
@@ -1733,8 +1736,8 @@ export function Room3DScene({
         </div>
       )}
 
-      {/* Subtle Bottom-Center Room Caption & Tip Pill */}
-      <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-[#D8E2EE] bg-white/90 px-3 py-1 text-[10px] font-bold text-[#485C70] shadow-xs backdrop-blur-xs md:inline-flex">
+      {/* Subtle Bottom-Center Room Caption & Tip Pill (desktop xl+ only so 844x390 stays uncluttered) */}
+      <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-full border border-[#D8E2EE] bg-white/90 px-3 py-1 text-[10px] font-bold text-[#485C70] shadow-xs backdrop-blur-xs xl:inline-flex">
         <span className="font-extrabold text-[#1A2B3C]">{roomConfig.name}</span>
         <span>·</span>
         <span>{atmosphere.lighting.label}</span>

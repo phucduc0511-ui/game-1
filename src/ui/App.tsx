@@ -51,11 +51,15 @@ export function App() {
       <RasterAssetPreloader />
       {/* Floating Non-blocking Toast Banner */}
       {toastMessage && (
-        <div className="pointer-events-none fixed left-1/2 top-2.5 z-[60] w-full max-w-[440px] -translate-x-1/2 px-3">
+        <div
+          className={`pointer-events-none fixed left-1/2 top-2 z-[60] w-full -translate-x-1/2 px-2 ${
+            isDashboard ? 'max-w-[235px] lg:max-w-[340px]' : 'max-w-[420px]'
+          }`}
+        >
           <button
             type="button"
             onClick={dismissToast}
-            className={`pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-left text-xs font-bold shadow-lg backdrop-blur-md ${
+            className={`pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-1.5 text-left text-[11px] font-bold shadow-lg backdrop-blur-md ${
               toastMessage.kind === 'error'
                 ? 'border-[#E8B4A6] bg-[#FDF1ED]/96 text-[#A33B1E]'
                 : 'border-[#C5DDF4] bg-white/96 text-[#1A2B3C]'

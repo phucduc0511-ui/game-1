@@ -1053,19 +1053,57 @@ export function buildNormalizedSlotProp(params: {
   return built;
 }
 
-/** Builds an interior door or the prominent Living Room Front Door (Outdoor Trip). */
+/**
+ * Builds a clickable room doorway:
+ * - On back walls (`row === 0` or `col === 0`): full cozy wooden door frame + panel + knob.
+ * - On open cutaway edges (`row === 7` or `col === 7`): low-profile threshold mat & welcome step
+ *   so it never obstructs the cutaway camera or crowds adjacent furniture like the bed.
+ */
 export function buildRoomDoorMesh(door: RoomDoorDefinition): THREE.Group {
   const group = new THREE.Group();
   const isFront = Boolean(door.opensOutdoorTrip);
+  const isCutawayEdge = door.tile.row === 7 || door.tile.col === 7;
   const frameMat = createToonMaterial(isFront ? TOON_PALETTE.brick : TOON_PALETTE.woodDark);
   const panelMat = createToonMaterial(isFront ? TOON_PALETTE.teal : TOON_PALETTE.wood);
   const knobMat = createToonMaterial(TOON_PALETTE.warmBulb);
 
+  if (isCutawayEdge) {
+    // Low-profile cutaway doorway threshold + welcome doormat (keeps cutaway diorama clean & open)
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.24), frameMat);
+    sill.position.set(0, 0.04, 0);
+    sill.receiveShadow = true;
+    const mat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.98, 0.045, 0.52),
+      isFront ? panelMat : createToonMaterial(TOON_PALETTE.wood),
+    );
+    mat.position.set(0, 0.025, 0.34);
+    mat.receiveShadow = true;
+
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13, 0.22, 3),
+      createToonMaterial(isFront ? TOON_PALETTE.green : TOON_PALETTE.cream),
+    );
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.position.set(0, 0.06, 0.34);
+
+    // Two subtle low doorway jamb posts at floor level
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.22), frameMat);
+    postL.position.set(-0.56, 0.17, 0);
+    postL.castShadow = true;
+    const postR = postL.clone();
+    postR.position.x = 0.56;
+
+    group.add(sill, mat, arrow, postL, postR);
+    normalizeModelToSlot(group, { width: 1.24, height: 0.36, depth: 0.78 });
+    return group;
+  }
+
   const frame = new THREE.Mesh(new THREE.BoxGeometry(1.06, 2.02, 0.16), frameMat);
   frame.position.y = 1.01;
+  frame.castShadow = true;
   const panel = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.88, 0.12), panelMat);
   panel.position.set(0, 0.95, 0.03);
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), knobMat);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), knobMat);
   knob.position.set(0.32, 0.96, 0.12);
   group.add(frame, panel, knob);
 
@@ -1073,12 +1111,15 @@ export function buildRoomDoorMesh(door: RoomDoorDefinition): THREE.Group {
     const awning = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.14, 0.44), frameMat);
     awning.position.set(0, 2.04, 0.18);
     awning.rotation.x = 0.2;
-    const mat = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.03, 0.56), createToonMaterial(TOON_PALETTE.wood));
-    mat.position.set(0, 0.015, -0.45);
+    const mat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.03, 0.56),
+      createToonMaterial(TOON_PALETTE.wood),
+    );
+    mat.position.set(0, 0.015, 0.42);
     group.add(awning, mat);
   }
 
-  addGroupInkOutlines(group, 1.035);
+  addGroupInkOutlines(group, 1.02);
   normalizeModelToSlot(group, { width: 1.2, height: 2.1, depth: 0.7 });
   return group;
 }
