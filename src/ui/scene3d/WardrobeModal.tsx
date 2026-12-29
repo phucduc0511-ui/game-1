@@ -36,6 +36,8 @@ import {
   MAX_SCENE_DPR,
   TOON_PALETTE,
   addGroupInkOutlines,
+  configureCrispRenderer,
+  createContactShadowMesh,
   createToonMaterial,
   disposeObject3D,
 } from './toonStyle';
@@ -186,23 +188,16 @@ export function WardrobeModal({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        powerPreference: 'default',
+        powerPreference: 'high-performance',
       });
     } catch {
       setWebglError(true);
       return;
     }
 
-    const width = Math.max(container.clientWidth, 240);
-    const height = Math.max(container.clientHeight, 240);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    configureCrispRenderer(renderer, width, height);
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -215,23 +210,25 @@ export function WardrobeModal({
     camera.position.set(0, 1.08, 3.15);
     camera.lookAt(0, 0.85, 0);
 
-    const hemi = new THREE.HemisphereLight('#FFFDF8', '#DEC4A5', 0.9);
+    const hemi = new THREE.HemisphereLight('#FFF6E5', '#C4A484', 0.96);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight('#FFF5E0', 1.25);
+    const keyLight = new THREE.DirectionalLight('#FFF3DC', 1.32);
     keyLight.position.set(2.8, 4.8, 4.0);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(512, 512);
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#C8E4F0', 0.45);
+    const rimLight = new THREE.DirectionalLight('#D8ECFA', 0.45);
     rimLight.position.set(-3.2, 2.6, -2.5);
     scene.add(rimLight);
 
     // Warm Wooden Circular Turntable Pedestal + Studio Backdrop Floor
     const stageGroup = new THREE.Group();
     const pedestalBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.86, 0.96, 0.16, 28),
+      new THREE.CylinderGeometry(0.86, 0.96, 0.16, 36),
       createToonMaterial(TOON_PALETTE.woodDark),
     );
     pedestalBase.position.y = -0.08;
@@ -239,15 +236,21 @@ export function WardrobeModal({
     stageGroup.add(pedestalBase);
 
     const pedestalTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.8, 0.82, 0.04, 28),
+      new THREE.CylinderGeometry(0.8, 0.82, 0.04, 36),
       createToonMaterial(TOON_PALETTE.wood),
     );
     pedestalTop.position.y = 0.01;
     pedestalTop.receiveShadow = true;
     stageGroup.add(pedestalTop);
 
+    const turntableShadow = createContactShadowMesh(0.92, 0.92, 0.65);
+    if (turntableShadow) {
+      turntableShadow.position.y = 0.034;
+      stageGroup.add(turntableShadow);
+    }
+
     const studioRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.72, 0.77, 32),
+      new THREE.RingGeometry(0.72, 0.77, 36),
       new THREE.MeshBasicMaterial({
         color: TOON_PALETTE.cream,
         side: THREE.DoubleSide,
@@ -260,13 +263,16 @@ export function WardrobeModal({
 
     // Soft studio arch backdrop behind turntable
     const backdropMat = createToonMaterial('#F2E6D4');
-    const backdrop = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 3.4, 24, 1, true, Math.PI * 0.65, Math.PI * 0.7), backdropMat);
+    const backdrop = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.4, 2.4, 3.4, 32, 1, true, Math.PI * 0.65, Math.PI * 0.7),
+      backdropMat,
+    );
     backdrop.material.side = THREE.BackSide;
     backdrop.position.set(0, 1.4, -0.2);
     backdrop.userData = { skipOutline: true };
     stageGroup.add(backdrop);
 
-    addGroupInkOutlines(stageGroup, 1.03);
+    addGroupInkOutlines(stageGroup, 1.02);
     scene.add(stageGroup);
 
     // Initial Character Rig
@@ -315,12 +321,13 @@ export function WardrobeModal({
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     const resizeObserver = new ResizeObserver(() => {
-      const w = Math.max(container.clientWidth, 200);
-      const h = Math.max(container.clientHeight, 200);
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     });
     resizeObserver.observe(container);
 

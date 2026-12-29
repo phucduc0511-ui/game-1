@@ -3,7 +3,13 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { TargetSlotSize } from './assetManifest';
 import { normalizeModelToSlot } from './modelNormalizer';
-import { applyArtStyleA, createToonMaterial, TOON_PALETTE, type ArtStyleAOptions } from './toonStyle';
+import {
+  applyArtStyleA,
+  configureSmoothColorTexture,
+  createToonMaterial,
+  TOON_PALETTE,
+  type ArtStyleAOptions,
+} from './toonStyle';
 
 /**
  * Normalized bounding box for Kenney Mini Characters: wide enough on X/Z so T-pose arms
@@ -31,8 +37,8 @@ export function getLastGltfLoadError(url: string): string | undefined {
 
 /**
  * Loads and caches a GLB/GLTF model by URL. Never fetches the same URL twice.
- * Marks all geometries & diffuse textures as `sharedCached: true` so disposing one room/snapshot
- * never destroys GPU buffers shared by cloned instances.
+ * Marks all geometries as `sharedCached: true` and configures trilinear anisotropic sRGB maps
+ * so disposing one room/snapshot never destroys GPU buffers shared by cloned instances.
  */
 export function loadCachedGLTF(url: string): Promise<CachedGLTF | null> {
   const existing = gltfCache.get(url);
@@ -52,9 +58,7 @@ export function loadCachedGLTF(url: string): Promise<CachedGLTF | null> {
             for (const m of mats) {
               const std = m as THREE.MeshStandardMaterial | undefined;
               if (std?.map) {
-                std.map.colorSpace = THREE.SRGBColorSpace;
-                std.map.flipY = false;
-                std.map.needsUpdate = true;
+                configureSmoothColorTexture(std.map, { flipY: false });
               }
             }
           }

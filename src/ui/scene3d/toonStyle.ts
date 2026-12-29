@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { TimeSlot } from '@game-types/index';
+import type { RoomId, TimeSlot } from '@game-types/index';
 
-/** Direction A Warm Stylized Comic Palette — flat matte, strictly zero neon/glossy plastic. */
+/** Direction A Warm Soft-Matte Cozy Palette — smooth PBR matte, zero harsh toon banding or neon. */
 export const TOON_PALETTE = {
   brick: '#C95B3C',
   brickDark: '#9C3F25',
@@ -19,30 +19,63 @@ export const TOON_PALETTE = {
   pcGlow: '#8AD0E3',
 } as const;
 
-/** Hard cap DPR <= 1.5 for crisp mobile performance without overheating. */
-export const MAX_SCENE_DPR = 1.5;
+/** Retina-sharp DPR cap (up to 2x) for crisp non-pixelated mobile & desktop rendering. */
+export const MAX_SCENE_DPR = 2;
 
-let cachedGradientTexture: THREE.DataTexture | null = null;
+let cachedMaxAnisotropy = 4;
+
+/** Updates the global max texture anisotropy from the active WebGLRenderer capabilities. */
+export function setMaxTextureAnisotropy(maxAniso: number): void {
+  if (Number.isFinite(maxAniso) && maxAniso >= 1) {
+    cachedMaxAnisotropy = Math.min(16, Math.max(1, Math.floor(maxAniso)));
+  }
+}
+
+export function getMaxTextureAnisotropy(): number {
+  return cachedMaxAnisotropy;
+}
 
 /**
- * Builds (and caches) a 3-band flat cel-shading gradient DataTexture for `MeshToonMaterial`.
- * Uses `NearestFilter` and disables mipmaps so shadow transitions stay crisp and matte.
+ * Configures a WebGLRenderer with our crisp Soft-Matte ACES pipeline:
+ * Retina DPR (<= 2), sRGB output, ACES Filmic tone mapping (1.05), and PCFSoftShadowMap.
  */
-export function getThreeBandToonGradient(): THREE.DataTexture {
-  if (cachedGradientTexture) return cachedGradientTexture;
+export function configureCrispRenderer(
+  renderer: THREE.WebGLRenderer,
+  width: number,
+  height: number,
+): void {
+  setMaxTextureAnisotropy(renderer.capabilities.getMaxAnisotropy());
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
+  renderer.setSize(width, height, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  renderer.domElement.style.display = 'block';
+}
 
-  // 3 flat tonal bands: warm shadow -> midtone -> lit surface
-  const bands = new Uint8Array([
-    148, 148, 148, 255,
-    210, 210, 210, 255,
-    255, 255, 255, 255,
-  ]);
-  const tex = new THREE.DataTexture(bands, 3, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
+/** Configures any color texture for smooth mipmapped sRGB filtering (strictly zero NearestFilter). */
+export function configureSmoothColorTexture(
+  tex: THREE.Texture,
+  options: { readonly flipY?: boolean; readonly repeat?: readonly [number, number] } = {},
+): THREE.Texture {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (options.flipY !== undefined) {
+    tex.flipY = options.flipY;
+  }
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = getMaxTextureAnisotropy();
+  if (options.repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(options.repeat[0], options.repeat[1]);
+  }
   tex.needsUpdate = true;
-  cachedGradientTexture = tex;
   return tex;
 }
 
@@ -52,28 +85,36 @@ export interface ToonMaterialOptions {
   readonly side?: THREE.Side;
   readonly transparent?: boolean;
   readonly opacity?: number;
+  readonly roughness?: number;
+  readonly metalness?: number;
+  readonly map?: THREE.Texture | null;
 }
 
-/** Creates a flat matte `MeshToonMaterial` bound to the 3-band cel gradient. */
+/**
+ * Creates a smooth Soft-Matte `MeshStandardMaterial` (`roughness: 0.85`, `metalness: 0.05`).
+ * Exported as `createToonMaterial` to keep full API compatibility while upgrading from harsh 3-band toon.
+ */
 export function createToonMaterial(
   color: THREE.ColorRepresentation,
   options: ToonMaterialOptions = {},
-): THREE.MeshToonMaterial {
-  const mat = new THREE.MeshToonMaterial({
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
     color,
-    gradientMap: getThreeBandToonGradient(),
+    map: options.map ?? null,
+    roughness: options.roughness ?? 0.85,
+    metalness: options.metalness ?? 0.05,
     side: options.side ?? THREE.FrontSide,
     transparent: options.transparent ?? false,
     opacity: options.opacity ?? 1,
   });
   if (options.emissive !== undefined) {
     mat.emissive = new THREE.Color(options.emissive);
-    mat.emissiveIntensity = options.emissiveIntensity ?? 0.5;
+    mat.emissiveIntensity = options.emissiveIntensity ?? 0.45;
   }
   return mat;
 }
 
-/** Shared warm dark-brown `#2E1E16` inverted-hull ink material. */
+/** Retained for compatibility — thick global ink outlines are disabled in Soft-Matte mode to prevent aliasing. */
 export function createInkOutlineMaterial(): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color: TOON_PALETTE.ink,
@@ -81,76 +122,190 @@ export function createInkOutlineMaterial(): THREE.MeshBasicMaterial {
   });
 }
 
-/**
- * Returns true if a mesh is too flat or tiny for an inverted-hull outline (prevents dark blotches/smears).
- */
-function shouldSkipHullOutline(mesh: THREE.Mesh): boolean {
-  const geo = mesh.geometry;
-  if (!geo) return true;
-  if (
-    geo.type === 'PlaneGeometry' ||
-    geo.type === 'CircleGeometry' ||
-    geo.type === 'RingGeometry'
-  ) {
-    return true;
-  }
-  if (!geo.boundingBox) {
-    geo.computeBoundingBox();
-  }
-  const box = geo.boundingBox;
-  if (!box) return false;
-  const size = new THREE.Vector3();
-  box.getSize(size);
-  const minDim = Math.min(size.x, size.y, size.z);
-  const maxDim = Math.max(size.x, size.y, size.z);
-  // Skip very flat sheets or tiny detail knobs
-  return minDim < 0.055 || maxDim < 0.08;
-}
-
-/**
- * Adds a crisp, ultra-thin inverted-hull `#2E1E16` comic ink outline child to a mesh.
- * Marks the outline child with `userData.isInkOutline = true` so raycasting skips it.
- */
+/** No-op by default in Soft-Matte mode so furniture and walls stay clean and anti-aliased without jagged black halos. */
 export function addInkOutline(
-  mesh: THREE.Mesh,
-  thickness = 1.018,
-  sharedInkMaterial?: THREE.MeshBasicMaterial,
+  _mesh: THREE.Mesh,
+  _thickness = 1.018,
+  _sharedInkMaterial?: THREE.MeshBasicMaterial,
 ): THREE.Mesh | null {
-  if (shouldSkipHullOutline(mesh)) return null;
-  const mat = sharedInkMaterial ?? createInkOutlineMaterial();
-  const outline = new THREE.Mesh(mesh.geometry, mat);
-  outline.scale.setScalar(thickness);
-  outline.userData = { isInkOutline: true };
-  outline.castShadow = false;
-  outline.receiveShadow = false;
-  mesh.add(outline);
-  return outline;
+  return null;
 }
 
-/** Applies thin inverted-hull ink outlines across all non-helper, non-flat meshes inside a group. */
+/** No-op by default in Soft-Matte mode (selection highlight is rendered cleanly on the chosen object only). */
 export function addGroupInkOutlines(
-  group: THREE.Object3D,
-  thickness = 1.018,
+  _group: THREE.Object3D,
+  _thickness = 1.018,
 ): THREE.MeshBasicMaterial {
-  const sharedInk = createInkOutlineMaterial();
-  const targets: THREE.Mesh[] = [];
-  group.traverse((child) => {
-    if (
-      child instanceof THREE.Mesh &&
-      !child.userData?.isInkOutline &&
-      !child.userData?.skipOutline
-    ) {
-      targets.push(child);
-    }
-  });
-  for (const mesh of targets) {
-    addInkOutline(mesh, thickness, sharedInk);
-  }
-  return sharedInk;
+  return createInkOutlineMaterial();
 }
 
 // ---------------------------------------------------------------------------
-// 4-Slot Dynamic Lighting System (Morning / Noon / Afternoon / Night)
+// Cached 512x512 Smooth Procedural Floor Texture & Soft Radial Contact Shadow
+// ---------------------------------------------------------------------------
+
+const floorTextureCache = new Map<string, THREE.CanvasTexture>();
+
+/**
+ * Generates and caches a crisp `512x512` warm wood-plank (studio/living) or soft ceramic tile (kitchen)
+ * canvas texture with trilinear mipmaps + anisotropy. Never allocates per-frame.
+ */
+export function getSoftFloorTexture(roomId: RoomId, floorColorHex: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const cacheKey = `${roomId}:${floorColorHex.toLowerCase()}`;
+  const existing = floorTextureCache.get(cacheKey);
+  if (existing) return existing;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const base = new THREE.Color(floorColorHex || '#E5CFAF');
+  const hsl = { h: 0, s: 0, l: 0 };
+  base.getHSL(hsl);
+
+  const colorShift = (dl: number, ds = 0): string => {
+    const c = new THREE.Color().setHSL(
+      hsl.h,
+      Math.max(0, Math.min(1, hsl.s + ds)),
+      Math.max(0.12, Math.min(0.95, hsl.l + dl)),
+    );
+    return `#${c.getHexString()}`;
+  };
+
+  ctx.fillStyle = colorShift(0);
+  ctx.fillRect(0, 0, size, size);
+
+  if (roomId === 'kitchen') {
+    // Soft warm sandstone/ceramic 4x4 matte tiles with subtle tonal warmth & fine grout
+    const tiles = 4;
+    const step = size / tiles;
+    for (let r = 0; r < tiles; r += 1) {
+      for (let c = 0; c < tiles; c += 1) {
+        const delta = ((r + c) % 2 === 0 ? 0.02 : -0.025) + (((r * 7 + c * 3) % 5) - 2) * 0.005;
+        ctx.fillStyle = colorShift(delta);
+        ctx.fillRect(c * step + 2, r * step + 2, step - 4, step - 4);
+      }
+    }
+    ctx.strokeStyle = colorShift(-0.1, -0.04);
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= tiles; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(i * step, 0);
+      ctx.lineTo(i * step, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i * step);
+      ctx.lineTo(size, i * step);
+      ctx.stroke();
+    }
+  } else {
+    // Warm Scandinavian wood planks (8 horizontal rows with staggered joints & subtle wood grain)
+    const rows = 8;
+    const rowH = size / rows;
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * rowH;
+      const offset = (r % 2) * (size * 0.35);
+      const splits = [0, (offset + 210) % size, size].sort((a, b) => a - b);
+
+      for (let s = 0; s < splits.length - 1; s += 1) {
+        const x0 = splits[s]!;
+        const w = splits[s + 1]! - x0;
+        const shade = (((r * 5 + s * 3) % 7) - 3) * 0.011;
+        ctx.fillStyle = colorShift(shade);
+        ctx.fillRect(x0, y, w, rowH);
+
+        // Soft horizontal wood grain streaks
+        ctx.fillStyle = colorShift(shade - 0.025);
+        for (let g = 0; g < 4; g += 1) {
+          const gy = y + 9 + g * 14 + ((r + g) % 3) * 2;
+          ctx.globalAlpha = 0.28;
+          ctx.fillRect(x0 + 4, gy, Math.max(0, w - 8), 2);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Soft plank bevel seam
+      ctx.fillStyle = colorShift(-0.11, -0.02);
+      ctx.fillRect(0, y, size, 2);
+      if (splits[1]! > 4 && splits[1]! < size - 4) {
+        ctx.fillRect(splits[1]!, y, 2, rowH);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  configureSmoothColorTexture(tex, { repeat: [2, 2] });
+  tex.userData = { sharedCached: true };
+  floorTextureCache.set(cacheKey, tex);
+  return tex;
+}
+
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+
+function getContactShadowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(46, 30, 22, 0.42)');
+  grad.addColorStop(0.55, 'rgba(46, 30, 22, 0.18)');
+  grad.addColorStop(1, 'rgba(46, 30, 22, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.userData = { sharedCached: true };
+  cachedContactShadowTex = tex;
+  return tex;
+}
+
+let sharedContactShadowGeo: THREE.PlaneGeometry | null = null;
+
+/**
+ * Creates a soft grounding contact shadow disc placed slightly above `y = 0` (`y = 0.012`)
+ * under characters and furniture so nothing ever looks floating. Marked skipped for raycasting.
+ */
+export function createContactShadowMesh(
+  width: number,
+  depth: number,
+  opacity = 0.72,
+): THREE.Mesh | null {
+  const tex = getContactShadowTexture();
+  if (!tex) return null;
+  if (!sharedContactShadowGeo) {
+    sharedContactShadowGeo = new THREE.PlaneGeometry(1, 1);
+    sharedContactShadowGeo.rotateX(-Math.PI / 2);
+    sharedContactShadowGeo.userData = { sharedCached: true };
+  }
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(sharedContactShadowGeo, mat);
+  mesh.scale.set(width, 1, depth);
+  mesh.position.y = 0.012;
+  mesh.renderOrder = 1;
+  mesh.userData = { isInkOutline: true, skipOutline: true };
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------
+// 4-Slot Dynamic 3-Point Warm Lighting System (Morning / Noon / Afternoon / Night)
 // ---------------------------------------------------------------------------
 
 export interface SceneTimeSlotLighting {
@@ -174,45 +329,45 @@ export const TIME_SLOT_SCENE_LIGHTING: Readonly<Record<TimeSlot, SceneTimeSlotLi
     timeSlot: 'morning',
     backgroundColor: '#FAF3E8',
     windowColor: '#DCEFFF',
-    sunPosition: [-9.5, 8.2, 6.0],
-    sunColor: '#FFEFC8',
-    sunIntensity: 1.28,
-    hemiSkyColor: '#FFF7E8',
-    hemiGroundColor: '#D6B796',
-    hemiIntensity: 0.76,
-    indoorLampIntensity: 0,
-    pcScreenGlow: 0.22,
-    ringlightGlow: 0.12,
+    sunPosition: [-8.5, 9.0, 6.2],
+    sunColor: '#FFF0D4',
+    sunIntensity: 1.35,
+    hemiSkyColor: '#FFF6E5',
+    hemiGroundColor: '#C4A484',
+    hemiIntensity: 0.92,
+    indoorLampIntensity: 0.25,
+    pcScreenGlow: 0.25,
+    ringlightGlow: 0.15,
     indoorLampsOn: false,
   },
   noon: {
     timeSlot: 'noon',
     backgroundColor: '#FAF3E8',
     windowColor: '#BEE4FF',
-    sunPosition: [2.2, 13.5, 4.2],
-    sunColor: '#FFFDF6',
-    sunIntensity: 1.42,
-    hemiSkyColor: '#FFFFFF',
-    hemiGroundColor: '#DEC4A7',
-    hemiIntensity: 0.88,
-    indoorLampIntensity: 0,
-    pcScreenGlow: 0.18,
-    ringlightGlow: 0.1,
+    sunPosition: [2.8, 13.0, 4.8],
+    sunColor: '#FFFDF8',
+    sunIntensity: 1.48,
+    hemiSkyColor: '#FFF9EE',
+    hemiGroundColor: '#C4A484',
+    hemiIntensity: 1.0,
+    indoorLampIntensity: 0.15,
+    pcScreenGlow: 0.2,
+    ringlightGlow: 0.12,
     indoorLampsOn: false,
   },
   afternoon: {
     timeSlot: 'afternoon',
-    backgroundColor: '#F6E8D6',
+    backgroundColor: '#F5E7D5',
     windowColor: '#FBC99A',
-    sunPosition: [10.0, 5.8, 6.5],
-    sunColor: '#FFA45B',
-    sunIntensity: 1.22,
-    hemiSkyColor: '#FFE0BD',
-    hemiGroundColor: '#A87049',
-    hemiIntensity: 0.7,
-    indoorLampIntensity: 0.45,
-    pcScreenGlow: 0.35,
-    ringlightGlow: 0.28,
+    sunPosition: [9.5, 6.2, 6.5],
+    sunColor: '#FFB06B',
+    sunIntensity: 1.28,
+    hemiSkyColor: '#FFE8CE',
+    hemiGroundColor: '#B58964',
+    hemiIntensity: 0.85,
+    indoorLampIntensity: 0.75,
+    pcScreenGlow: 0.38,
+    ringlightGlow: 0.32,
     indoorLampsOn: false,
   },
   night: {
@@ -220,12 +375,12 @@ export const TIME_SLOT_SCENE_LIGHTING: Readonly<Record<TimeSlot, SceneTimeSlotLi
     backgroundColor: '#232D3F',
     windowColor: '#162442',
     sunPosition: [-6.0, 10.0, -5.0],
-    sunColor: '#8AA4D6',
-    sunIntensity: 0.26,
-    hemiSkyColor: '#3E5278',
-    hemiGroundColor: '#2A231E',
-    hemiIntensity: 0.42,
-    indoorLampIntensity: 2.35,
+    sunColor: '#8CA8DC',
+    sunIntensity: 0.38,
+    hemiSkyColor: '#50678F',
+    hemiGroundColor: '#3B3028',
+    hemiIntensity: 0.58,
+    indoorLampIntensity: 3.2,
     pcScreenGlow: 0.85,
     ringlightGlow: 0.9,
     indoorLampsOn: true,
@@ -246,7 +401,7 @@ const tmpVec = new THREE.Vector3();
 
 /**
  * Smoothly interpolates scene sky, directional sun angle/color, hemisphere ambient,
- * and indoor night lamps (`desk lamp`, `ringlight`, `decorative lamp`) each frame.
+ * and warm indoor night lamps (`desk lamp`, `ringlight`, `decorative lamp`) each frame.
  */
 export function stepSmoothSceneLighting(
   rig: LightingRigRefs,
@@ -280,12 +435,10 @@ export function stepSmoothSceneLighting(
   rig.hemiLight.groundColor.lerp(tmpColor, alpha);
   rig.hemiLight.intensity += (preset.hemiIntensity - rig.hemiLight.intensity) * alpha;
 
-  const targetLamp =
-    preset.indoorLampIntensity + (options.decorativeLampOn ? 1.5 : 0);
+  const targetLamp = preset.indoorLampIntensity + (options.decorativeLampOn ? 1.8 : 0);
   rig.deskLampLight.intensity += (targetLamp - rig.deskLampLight.intensity) * alpha;
 
-  const targetRing =
-    (preset.indoorLampsOn ? 1.6 : 0) + (options.ringlightBoost ? 2.2 : 0);
+  const targetRing = (preset.indoorLampsOn ? 2.0 : 0.25) + (options.ringlightBoost ? 2.4 : 0);
   rig.ringPointLight.intensity += (targetRing - rig.ringPointLight.intensity) * alpha;
 
   if (rig.windowGlassMat) {
@@ -294,42 +447,26 @@ export function stepSmoothSceneLighting(
   }
 }
 
-let sharedEdgeInkMaterial: THREE.LineBasicMaterial | null = null;
-
-function getSharedEdgeInkMaterial(): THREE.LineBasicMaterial {
-  if (!sharedEdgeInkMaterial) {
-    sharedEdgeInkMaterial = new THREE.LineBasicMaterial({
-      color: TOON_PALETTE.ink,
-      transparent: true,
-      opacity: 0.72,
-    });
-    sharedEdgeInkMaterial.userData = { sharedCached: true };
-  }
-  return sharedEdgeInkMaterial;
-}
-
 export interface ArtStyleAOptions {
-  /** 'edges' (lightweight comic ink lines, default for GLB furniture), 'hull', or 'none' */
+  /** 'none' (default Soft Matte, clean anti-aliased), or optional 'edges' */
   readonly outlineMode?: 'edges' | 'hull' | 'none';
-  /** 0..1 blend ratio toward tintColor (default 0.42 so diffuse maps stay readable) */
+  /** 0..1 blend ratio toward tintColor for untextured furniture meshes (default 0.34) */
   readonly tintStrength?: number;
 }
 
 /**
- * Converts any imported GLB/GLTF or procedural Object3D into Direction A Warm Stylized Matte Comic style:
- * - Replaces glossy PBR materials with flat 3-band `MeshToonMaterial` (zero plastic sheen)
- * - Blends warm tintColor (respecting existing diffuse textures on Kenney characters)
- * - Wraps non-skinned meshes with crisp `#2E1E16` ink outlines
+ * Converts any imported GLB/GLTF or procedural Object3D into Direction A Warm Soft-Matte PBR style:
+ * - Uses smooth `MeshStandardMaterial` (`roughness: 0.85`, `metalness: 0.05`) — zero plastic gloss, zero harsh banding
+ * - Preserves original diffuse `map` (`SRGBColorSpace`, `flipY = false`, `LinearMipmapLinearFilter`, max anisotropy)
+ * - Strictly avoids thick/jagged black outlines over models
  */
 export function applyArtStyleA(
   rootObject: THREE.Object3D,
   tintColor?: string,
   options: ArtStyleAOptions = {},
 ): void {
-  const outlineMode = options.outlineMode ?? 'edges';
-  const tintStrength = options.tintStrength ?? 0.42;
+  const tintStrength = options.tintStrength ?? 0.34;
   const targetTint = tintColor ? new THREE.Color(tintColor) : null;
-  const gradient = getThreeBandToonGradient();
 
   const meshes: THREE.Mesh[] = [];
   rootObject.traverse((child) => {
@@ -338,21 +475,15 @@ export function applyArtStyleA(
     }
   });
 
-  const sharedHullMat = outlineMode === 'hull' ? createInkOutlineMaterial() : null;
-
   for (const mesh of meshes) {
-    const isSkinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh === true;
-    const convertOne = (src: THREE.Material): THREE.MeshToonMaterial => {
+    const convertOne = (src: THREE.Material): THREE.MeshStandardMaterial => {
       const std = src as THREE.MeshStandardMaterial;
       const diffuseMap = std.map ?? null;
       let baseColor: THREE.Color;
 
       if (diffuseMap) {
-        // Preserve original Kenney colormap.png texture with exact sRGB & glTF UV orientation (flipY = false).
-        // Do NOT overwrite textured models with a solid/muddy tint color!
-        diffuseMap.colorSpace = THREE.SRGBColorSpace;
-        diffuseMap.flipY = false;
-        diffuseMap.needsUpdate = true;
+        // Preserve original Kenney colormap.png with trilinear mipmaps + max anisotropy (zero NearestFilter!)
+        configureSmoothColorTexture(diffuseMap, { flipY: false });
         baseColor = new THREE.Color('#FFFFFF');
       } else {
         baseColor = std.color ? std.color.clone() : new THREE.Color('#FAF3E8');
@@ -361,19 +492,20 @@ export function applyArtStyleA(
         }
       }
 
-      const toon = new THREE.MeshToonMaterial({
+      const matte = new THREE.MeshStandardMaterial({
         color: baseColor,
         map: diffuseMap,
-        gradientMap: gradient,
+        roughness: 0.85,
+        metalness: 0.05,
         transparent: std.transparent ?? false,
         opacity: std.opacity ?? 1,
         side: std.side ?? THREE.FrontSide,
       });
       if (std.emissive && std.emissiveIntensity && std.emissiveIntensity > 0) {
-        toon.emissive = std.emissive.clone();
-        toon.emissiveIntensity = Math.min(0.65, std.emissiveIntensity);
+        matte.emissive = std.emissive.clone();
+        matte.emissiveIntensity = Math.min(0.65, std.emissiveIntensity);
       }
-      return toon;
+      return matte;
     };
 
     if (Array.isArray(mesh.material)) {
@@ -384,22 +516,10 @@ export function applyArtStyleA(
 
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-
-    // Add ink outline only to static, non-flat meshes (SkinnedMesh outlines would detach during bone animation)
-    if (!isSkinned && !mesh.userData?.skipOutline && mesh.geometry) {
-      if (outlineMode === 'edges') {
-        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 36);
-        const line = new THREE.LineSegments(edgesGeo, getSharedEdgeInkMaterial());
-        line.userData = { isInkOutline: true };
-        mesh.add(line);
-      } else if (outlineMode === 'hull' && sharedHullMat) {
-        addInkOutline(mesh, 1.018, sharedHullMat);
-      }
-    }
   }
 }
 
-/** Disposes geometries & materials cleanly across a scene or group to prevent WebGL leaks. */
+/** Disposes non-shared geometries & materials cleanly across a scene or group to prevent WebGL leaks. */
 export function disposeObject3D(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();

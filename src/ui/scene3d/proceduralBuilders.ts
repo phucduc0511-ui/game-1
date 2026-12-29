@@ -8,7 +8,12 @@ import {
 } from './assetManifest';
 import { normalizeModelToSlot } from './modelNormalizer';
 import { ROOM_CELL_SIZE } from './pathfinding';
-import { TOON_PALETTE, addGroupInkOutlines, createToonMaterial } from './toonStyle';
+import {
+  TOON_PALETTE,
+  addGroupInkOutlines,
+  createToonMaterial,
+  getSoftFloorTexture,
+} from './toonStyle';
 
 export interface CharacterRig {
   readonly root: THREE.Group;
@@ -573,9 +578,9 @@ export function updateCharacterAnimation(
 
 export interface BuiltFurnitureResult {
   readonly group: THREE.Group;
-  readonly pcScreenMat?: THREE.MeshToonMaterial;
-  readonly ringlightMat?: THREE.MeshToonMaterial;
-  readonly lampBulbMat?: THREE.MeshToonMaterial;
+  readonly pcScreenMat?: THREE.MeshStandardMaterial;
+  readonly ringlightMat?: THREE.MeshStandardMaterial;
+  readonly lampBulbMat?: THREE.MeshStandardMaterial;
 }
 
 function buildGeometryForPreset(
@@ -584,9 +589,9 @@ function buildGeometryForPreset(
   itemId?: string,
 ): BuiltFurnitureResult {
   const group = new THREE.Group();
-  let pcScreenMat: THREE.MeshToonMaterial | undefined;
-  let ringlightMat: THREE.MeshToonMaterial | undefined;
-  let lampBulbMat: THREE.MeshToonMaterial | undefined;
+  let pcScreenMat: THREE.MeshStandardMaterial | undefined;
+  let ringlightMat: THREE.MeshStandardMaterial | undefined;
+  let lampBulbMat: THREE.MeshStandardMaterial | undefined;
 
   const woodMat = createToonMaterial(TOON_PALETTE.wood);
   const woodDarkMat = createToonMaterial(TOON_PALETTE.woodDark);
@@ -1138,30 +1143,24 @@ export function buildCutawayRoomShell(
   const floorBaseColor = layout.floorColor || '#E8D5BD';
   const floorSlab = new THREE.Mesh(
     new THREE.BoxGeometry(size + wallThick * 2, 0.26, size + wallThick * 2),
-    createToonMaterial(TOON_PALETTE.woodDark),
+    createToonMaterial(TOON_PALETTE.woodDark, { roughness: 0.9, metalness: 0.03 }),
   );
   floorSlab.position.y = -0.14;
   floorSlab.receiveShadow = true;
   group.add(floorSlab);
 
-  const tileMatA = createToonMaterial(floorBaseColor);
-  const tileColorB = new THREE.Color(floorBaseColor).multiplyScalar(0.93);
-  const tileMatB = createToonMaterial(tileColorB);
-  const tileGeo = new THREE.BoxGeometry(ROOM_CELL_SIZE - 0.02, 0.04, ROOM_CELL_SIZE - 0.02);
-
-  for (let r = 0; r < roomConfig.gridSize; r += 1) {
-    for (let c = 0; c < roomConfig.gridSize; c += 1) {
-      const tile = new THREE.Mesh(tileGeo, (r + c) % 2 === 0 ? tileMatA : tileMatB);
-      tile.position.set(
-        (c - (roomConfig.gridSize - 1) / 2) * ROOM_CELL_SIZE,
-        -0.02,
-        (r - (roomConfig.gridSize - 1) / 2) * ROOM_CELL_SIZE,
-      );
-      tile.receiveShadow = true;
-      tile.userData = { skipOutline: true, isFloorTile: true };
-      group.add(tile);
-    }
-  }
+  const floorTex = getSoftFloorTexture(roomConfig.roomId, floorBaseColor);
+  const floorSurfaceMat = createToonMaterial(floorTex ? '#FFFFFF' : floorBaseColor, {
+    map: floorTex,
+    roughness: 0.88,
+    metalness: 0.03,
+  });
+  const floorSurface = new THREE.Mesh(new THREE.PlaneGeometry(size, size), floorSurfaceMat);
+  floorSurface.rotation.x = -Math.PI / 2;
+  floorSurface.position.y = 0.001;
+  floorSurface.receiveShadow = true;
+  floorSurface.userData = { skipOutline: true, isFloorTile: true };
+  group.add(floorSurface);
 
   const wallColor = layout.wallColor || TOON_PALETTE.cream;
   const wallMat = createToonMaterial(wallColor);

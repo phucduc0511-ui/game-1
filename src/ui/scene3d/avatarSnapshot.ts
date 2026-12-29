@@ -27,18 +27,20 @@ function renderPortraitFromObject(
       antialias: true,
       alpha: false,
       preserveDrawingBuffer: true,
-      powerPreference: 'default',
+      powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(1);
     renderer.setSize(size, size);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
 
     scene.background = new THREE.Color(TOON_PALETTE.cream);
 
-    const hemi = new THREE.HemisphereLight('#FFFDF8', '#D9BE9E', 0.92);
+    const hemi = new THREE.HemisphereLight('#FFF6E5', '#C4A484', 0.96);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight('#FFF5E1', 1.25);
+    const keyLight = new THREE.DirectionalLight('#FFF3DC', 1.3);
     keyLight.position.set(2.4, 3.8, 3.5);
     scene.add(keyLight);
 

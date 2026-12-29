@@ -49,6 +49,8 @@ import {
   MAX_SCENE_DPR,
   TIME_SLOT_SCENE_LIGHTING,
   TOON_PALETTE,
+  configureCrispRenderer,
+  createContactShadowMesh,
   disposeObject3D,
   stepSmoothSceneLighting,
   type LightingRigRefs,
@@ -346,9 +348,9 @@ export function Room3DScene({
   const interactiveMapRef = useRef<Map<string, InteractiveEntry>>(new Map());
   const selectionRingRef = useRef<THREE.Mesh | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const pcScreenMatRef = useRef<THREE.MeshToonMaterial | null>(null);
-  const ringlightMatRef = useRef<THREE.MeshToonMaterial | null>(null);
-  const lampBulbMatsRef = useRef<THREE.MeshToonMaterial[]>([]);
+  const pcScreenMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const ringlightMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const lampBulbMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
   const characterRigRef = useRef<CharacterRig | null>(null);
 
   // Character locomotion & working animation state
@@ -527,23 +529,16 @@ export function Room3DScene({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        powerPreference: 'default',
+        powerPreference: 'high-performance',
       });
     } catch {
       setWebglFailed(true);
       return;
     }
 
-    const width = Math.max(container.clientWidth, 320);
-    const height = Math.max(container.clientHeight, 220);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    configureCrispRenderer(renderer, width, height);
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -557,29 +552,30 @@ export function Room3DScene({
     camera.lookAt(0, 0.65, 0);
     cameraRef.current = camera;
 
-    // 4-Slot Lighting Rig
-    const hemiLight = new THREE.HemisphereLight('#FFF7E8', '#D6B796', 0.78);
+    // 3-Point Warm Soft Lighting Rig (Hemisphere + Sun Directional + Warm Night PointLights)
+    const hemiLight = new THREE.HemisphereLight('#FFF6E5', '#C4A484', 0.92);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#FFEFC8', 1.25);
-    sunLight.position.set(-8, 9, 6);
+    const sunLight = new THREE.DirectionalLight('#FFF0D4', 1.35);
+    sunLight.position.set(-8.5, 9, 6.2);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 1;
-    sunLight.shadow.camera.far = 26;
-    const d = 6.5;
+    sunLight.shadow.camera.far = 28;
+    const d = 7;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0012;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.03;
     scene.add(sunLight);
 
-    const deskLampLight = new THREE.PointLight('#FFCF86', 0, 8.5, 1.4);
+    const deskLampLight = new THREE.PointLight('#FFCF86', 0.25, 9.0, 1.4);
     deskLampLight.position.set(-1.5, 2.2, -1.8);
     scene.add(deskLampLight);
 
-    const ringPointLight = new THREE.PointLight('#FFE7BC', 0, 7.5, 1.5);
+    const ringPointLight = new THREE.PointLight('#FFE7BC', 0.25, 8.0, 1.5);
     ringPointLight.position.set(2.0, 2.1, -1.2);
     scene.add(ringPointLight);
 
@@ -697,6 +693,20 @@ export function Room3DScene({
       }
 
       holder.add(built.group);
+      // Soft grounding contact shadow underneath floor-standing furniture
+      if (slot.slotId !== 'wall_decor' && slot.slotId !== 'clutter_desk') {
+        const footprint =
+          slot.slotId === 'wardrobe'
+            ? { w: 1.3, d: 0.9 }
+            : getScene3DAsset(itemId ?? '')?.targetSize
+              ? {
+                  w: (getScene3DAsset(itemId ?? '')?.targetSize.width ?? 1.2) * 1.12,
+                  d: (getScene3DAsset(itemId ?? '')?.targetSize.depth ?? 1.0) * 1.12,
+                }
+              : { w: 1.2, d: 1.0 };
+        const contactShadow = createContactShadowMesh(footprint.w, footprint.d, 0.65);
+        if (contactShadow) holder.add(contactShadow);
+      }
       scene.add(holder);
 
       if (built.pcScreenMat) pcScreenMatRef.current = built.pcScreenMat;
@@ -710,7 +720,7 @@ export function Room3DScene({
           : { slotId: slot.slotId };
       tagInteractive(holder, entryId, slotMeta);
 
-      // Async upgrade to curated CC0 Kenney .glb model with Direction A matte toon shader
+      // Async upgrade to curated CC0 Kenney .glb model with Soft Matte PBR shader (zero jagged black edges)
       const manifestKey =
         slot.slotId === 'wardrobe' ? 'wardrobe_mirror_unit' : (itemId ?? '');
       const assetEntry = manifestKey ? getScene3DAsset(manifestKey) : undefined;
@@ -724,7 +734,7 @@ export function Room3DScene({
         void loadNormalizedGLTF(glbUrl, targetSize, {
           tintColor,
           rotateY: assetEntry.rotateY,
-          style: { outlineMode: 'edges', tintStrength: 0.35 },
+          style: { outlineMode: 'none', tintStrength: 0.34 },
         }).then((loaded) => {
           if (isDisposed) return;
           if (!loaded) {
@@ -903,6 +913,8 @@ export function Room3DScene({
         charRig.root.remove(oldChild);
         disposeObject3D(oldChild);
       }
+      const charShadow = createContactShadowMesh(0.82, 0.82, 0.72);
+      if (charShadow) charRig.root.add(charShadow);
       attachHeadAccessoryToGLTF(loaded.root, activeLook.accessoryId);
       charRig.root.add(loaded.root);
       if (loaded.animations.length > 0) {
@@ -1135,14 +1147,15 @@ export function Room3DScene({
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
-    // ResizeObserver for crisp landscape/portrait mobile & desktop adaptation
+    // ResizeObserver for crisp non-stretched mobile landscape & desktop adaptation
     const resizeObserver = new ResizeObserver(() => {
-      const nextW = Math.max(container.clientWidth, 240);
-      const nextH = Math.max(container.clientHeight, 180);
+      const nextW = container.clientWidth;
+      const nextH = container.clientHeight;
+      if (nextW <= 0 || nextH <= 0) return;
       camera.aspect = nextW / nextH;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_SCENE_DPR));
-      renderer.setSize(nextW, nextH);
+      renderer.setSize(nextW, nextH, false);
     });
     resizeObserver.observe(container);
 
