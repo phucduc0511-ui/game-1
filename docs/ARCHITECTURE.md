@@ -123,3 +123,23 @@ Sprint 2A mở rộng lõi mô phỏng trên chính hợp đồng `src/types/` t
 - **`src/core/engine/sourceLibrary.ts`:** Quản lý ổ cứng 10–12 ô (`FILM_SOURCE`, `DELETE_SOURCE`, `START_EDIT_FROM_SOURCES`, sinh `VideoSource` từ kết quả quay hoặc `filmAsDrama`).
 - **`src/core/engine/dayCycle.ts`:** Quản lý nhịp ngày (`day: 1..28`, `month: 1..60`, `maxYears = 5`), tiêu hao `stamina`/`hunger`, ăn uống (`BUY_MEAL`, `EAT_MEAL`) và ngủ qua ngày (`SLEEP_NEXT_DAY` tự gọi chốt cuối tháng ở Ngày 28).
 
+---
+
+## 5. Kiến trúc Sprint 2B (4 Buổi/Ngày T1 + Phiên Quay Gộp + Nhà 3D 3 Phòng)
+
+### 5.1. Nguyên tắc Tích hợp Three.js Thuần & Tối ưu Bundle
+- **Không dùng React Three Fiber** để tránh xung đột phiên bản React 19; sử dụng **`three` thuần** (`three` + `@types/three`) bọc trong React component/hook tại `src/ui/scene3d/`.
+- **Tách chunk trong `vite.config.ts`:** `build.rollupOptions.output.manualChunks` tách riêng `three` và `react-vendor` khỏi bundle ứng dụng chính (đưa toàn bộ chunk dưới ngưỡng 500 kB và chỉ tải chunk 3D khi cần).
+- **Khung chuẩn hóa 3D (`src/ui/scene3d/`):**
+  - `src/ui/scene3d/assetManifest.ts`: Ánh xạ ID nhân vật/nội thất sang cả preset hình khối Three.js tự code (fallback 100% không bao giờ hỏng) lẫn đường dẫn `.glb` dùng `${import.meta.env.BASE_URL}assets/models/...` (tương thích Vercel & GitHub Pages).
+  - `src/ui/scene3d/modelNormalizer.ts`: Hàm `normalizeModelToSlot(object3D, targetSize)` dùng `THREE.Box3` scale đồng nhất vừa ô cắm, căn giữa X/Z và ép đáy chạm chính xác mặt sàn `y = 0`.
+- **Ranh giới tuyệt đối:** `src/core/` **không bao giờ** import `three` hay bất kỳ file nào từ `src/ui/scene3d/`. Mọi trạng thái 3D có thể lưu (`WardrobeAndDecorState`, `CharacterLook`, `RoomLayout`, `currentRoomId`) đều là dữ liệu JSON thuần định nghĩa tại `src/types/wardrobe3d.ts`.
+
+### 5.2. Hợp đồng Di trú Save (`v1 / v2 → v3`)
+- `migrateRunState` trong `src/core/index.ts` tự động bổ sung các trường Sprint 2B khi đọc Save cũ từ Sprint 1 hoặc Sprint 2A:
+  - `timeSlot = 'morning'`, `timeSlotIndex = 0`.
+  - `dailyCounters = { sideGigsToday: 0, quickSnacksToday: 0, roomTidiedToday: false }`.
+  - `activeFilmingBatch = null`.
+  - `wardrobeAndDecor = createDefaultWardrobeAndDecorState()`.
+
+

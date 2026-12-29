@@ -1,8 +1,13 @@
 import type {
+  CharacterLook,
+  DailyCounters,
   GameCatalog,
   GameEngineApi,
   NicheId,
   RunState,
+  TimeSlot,
+  TimeSlotIndex,
+  WardrobeAndDecorState,
 } from '@game-types/index';
 import { BALANCE, DEFAULT_GAME_CONFIG } from './config';
 import { POLYOMINO_TEMPLATES } from './data/blocks';
@@ -141,9 +146,80 @@ function safeFinite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+const TIME_SLOT_ORDER: ReadonlyArray<TimeSlot> = ['morning', 'noon', 'afternoon', 'night'];
+
+export const DEFAULT_CHARACTER_LOOK: CharacterLook = {
+  skinColor: '#F3C9A5',
+  hairId: 'hair_short_neat',
+  hairColor: '#2B2420',
+  eyebrowId: 'brow_natural',
+  eyeId: 'eye_warm_round',
+  noseId: 'nose_soft',
+  mouthId: 'mouth_smile',
+  outfitId: 'outfit_hoodie_casual',
+  outfitColor: '#2E7CC8',
+  accessoryId: 'acc_none',
+};
+
+export function createDefaultWardrobeAndDecorState(): WardrobeAndDecorState {
+  return {
+    ownedIds: [
+      'hair_short_neat',
+      'brow_natural',
+      'eye_warm_round',
+      'nose_soft',
+      'mouth_smile',
+      'outfit_hoodie_casual',
+      'acc_none',
+      'furn_desk_basic',
+      'furn_tripod_basic',
+      'furn_sofa_basic',
+      'furn_kitchen_basic',
+    ],
+    activeLook: DEFAULT_CHARACTER_LOOK,
+    roomLayouts: {
+      studio: {
+        roomId: 'studio',
+        wallColor: '#F4EDE2',
+        floorColor: '#C99B6B',
+        slots: {
+          desk: { slotId: 'desk', itemId: 'furn_desk_basic' },
+          tripod: { slotId: 'tripod', itemId: 'furn_tripod_basic' },
+        },
+      },
+      living: {
+        roomId: 'living',
+        wallColor: '#F6F1E7',
+        floorColor: '#CFA57A',
+        slots: {
+          sofa: { slotId: 'sofa', itemId: 'furn_sofa_basic' },
+        },
+      },
+      kitchen: {
+        roomId: 'kitchen',
+        wallColor: '#F2EFE9',
+        floorColor: '#D6C7B2',
+        slots: {
+          counter: { slotId: 'counter', itemId: 'furn_kitchen_basic' },
+        },
+      },
+    },
+    currentRoomId: 'studio',
+  };
+}
+
+export function createDefaultDailyCounters(): DailyCounters {
+  return {
+    sideGigsToday: 0,
+    quickSnacksToday: 0,
+    roomTidiedToday: false,
+  };
+}
+
 /**
- * Safely migrates a Sprint 1 saved `RunState` (schemaVersion undefined/1) to Sprint 2A defaults
- * without losing player progress, RNG state, or channel metrics, and sanitizes NaN/negative-debt edge cases.
+ * Safely migrates a Sprint 1 or Sprint 2A saved `RunState` to include all latest defaults
+ * (stamina, hunger, foodInventory, sourceLibrary, 4 time slots, dailyCounters, wardrobeAndDecor)
+ * without losing player progress, RNG state, or channel metrics.
  */
 export function migrateRunState(raw: unknown): RunState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -163,6 +239,49 @@ export function migrateRunState(raw: unknown): RunState | null {
     typeof candidate.currentDay === 'number' && Number.isFinite(candidate.currentDay)
       ? clamp(Math.floor(candidate.currentDay), 1, daysPerMonth)
       : 1;
+
+  const rawSlotIdx = safeFinite(candidate.timeSlotIndex, 0);
+  const safeSlotIdx = clamp(Math.floor(rawSlotIdx), 0, 3) as TimeSlotIndex;
+  const safeTimeSlot: TimeSlot =
+    candidate.timeSlot && TIME_SLOT_ORDER.includes(candidate.timeSlot)
+      ? candidate.timeSlot
+      : TIME_SLOT_ORDER[safeSlotIdx] ?? 'morning';
+
+  const safeDailyCounters: DailyCounters = {
+    sideGigsToday: Math.max(0, Math.floor(safeFinite(candidate.dailyCounters?.sideGigsToday, 0))),
+    quickSnacksToday: Math.max(
+      0,
+      Math.floor(safeFinite(candidate.dailyCounters?.quickSnacksToday, 0)),
+    ),
+    roomTidiedToday: Boolean(candidate.dailyCounters?.roomTidiedToday),
+  };
+
+  const defaultWardrobe = createDefaultWardrobeAndDecorState();
+  const safeWardrobe: WardrobeAndDecorState = candidate.wardrobeAndDecor
+    ? {
+        ownedIds: Array.isArray(candidate.wardrobeAndDecor.ownedIds)
+          ? candidate.wardrobeAndDecor.ownedIds
+          : defaultWardrobe.ownedIds,
+        activeLook: {
+          ...defaultWardrobe.activeLook,
+          ...(candidate.wardrobeAndDecor.activeLook ?? {}),
+        },
+        roomLayouts: {
+          studio: candidate.wardrobeAndDecor.roomLayouts?.studio ?? defaultWardrobe.roomLayouts.studio,
+          living: candidate.wardrobeAndDecor.roomLayouts?.living ?? defaultWardrobe.roomLayouts.living,
+          kitchen: candidate.wardrobeAndDecor.roomLayouts?.kitchen ?? defaultWardrobe.roomLayouts.kitchen,
+        },
+        currentRoomId:
+          candidate.wardrobeAndDecor.currentRoomId === 'living' ||
+          candidate.wardrobeAndDecor.currentRoomId === 'kitchen' ||
+          candidate.wardrobeAndDecor.currentRoomId === 'studio'
+            ? candidate.wardrobeAndDecor.currentRoomId
+            : 'studio',
+        ...(candidate.wardrobeAndDecor.avatarDataUrl
+          ? { avatarDataUrl: candidate.wardrobeAndDecor.avatarDataUrl }
+          : {}),
+      }
+    : defaultWardrobe;
 
   const rawEnergy = safeFinite(creator.vitals.energy, 80);
   const rawStamina = safeFinite(creator.vitals.stamina, rawEnergy);
@@ -191,16 +310,21 @@ export function migrateRunState(raw: unknown): RunState | null {
     }
   }
 
-  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 12;
+  const maxStorage = DEFAULT_GAME_CONFIG.maxSourceStorage ?? 16;
   const sanitizedSources = Array.isArray(candidate.sourceLibrary)
     ? candidate.sourceLibrary.slice(0, maxStorage)
     : [];
 
   return {
     ...(candidate as RunState),
-    schemaVersion: 2,
+    schemaVersion: candidate.schemaVersion === 3 ? 3 : 2,
     currentMonth: safeMonth,
     currentDay,
+    timeSlot: safeTimeSlot,
+    timeSlotIndex: safeSlotIdx,
+    dailyCounters: safeDailyCounters,
+    activeFilmingBatch: candidate.activeFilmingBatch ?? null,
+    wardrobeAndDecor: safeWardrobe,
     actionPointsRemaining: Math.max(0, Math.floor(safeFinite(candidate.actionPointsRemaining, 0))),
     sourceLibrary: sanitizedSources,
     creator: {

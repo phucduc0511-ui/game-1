@@ -199,7 +199,7 @@
 ## Nhóm 1: `[GAMEPLAY]` — Đại Tu Lõi Engine Sprint 2A (`src/core/`)
 
 ### `[GAMEPLAY-2A-01]` Dữ liệu Sprint 2A (Đồ ăn, Polyomino 5–6 ô & Sự cố theo Bối cảnh)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `src/types/*` (đã cập nhật sẵn cho Sprint 2A)
 - **Phạm vi file:**
@@ -213,7 +213,7 @@
   - Toàn bộ 7 hình Polyomino 5–6 ô có số ô chính xác (5 hoặc 6 ô), liên thông trực giao và chuẩn hóa tọa độ gốc `(0,0)`.
 
 ### `[GAMEPLAY-2A-02]` Nhịp Ngày (28 ngày × 60 tháng), Stamina, Độ No & Hệ thống Đồ ăn
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-01]`
 - **Phạm vi file:**
@@ -228,7 +228,7 @@
   - Đảm bảo `migrateRunState` chuyển đổi Save Sprint 1 sang cấu trúc Sprint 2A sạch sẽ, không mất dữ liệu.
 
 ### `[GAMEPLAY-2A-03]` Ổ cứng Source (`sourceLibrary` 10–12 ô) & Quay theo Bối cảnh
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-01]`, `[GAMEPLAY-2A-02]`
 - **Phạm vi file:**
@@ -240,7 +240,7 @@
   - Xử lý `DELETE_SOURCE` (giải phóng ổ cứng) và `START_EDIT_FROM_SOURCES` (chọn nhiều source từ ổ cứng để nạp vào bảng Block-Edit, tiêu thụ source sau khi `FINISH_PRODUCTION`).
 
 ### `[GAMEPLAY-2A-04]` Block-Edit `4×4 → 7×7`, `lockedRotation` & Tính điểm Kề cạnh (`AdjacencyBonusLog`)
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-01]`, `[GAMEPLAY-2A-03]`
 - **Phạm vi file:**
@@ -259,7 +259,7 @@
 ## Nhóm 2: `[UI]` — Giao diện Mobile-first cho Sprint 2A (`src/ui/` — Chưa làm 3D)
 
 ### `[UI-2A-01]` HUD Nhịp Ngày (5 Năm · 28 Ngày), Thanh Stamina/Độ No & Tủ Đồ Ăn
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-02]`
 - **Phạm vi file:**
@@ -272,7 +272,7 @@
   - Thêm mục **Mua & Ăn Đồ Ăn (`MealItem` / `foodInventory`)** trong `LifeSocialPanel` lấy giá trực tiếp từ `catalog.meals`.
 
 ### `[UI-2A-02]` Chọn Bối Cảnh Quay (`FilmingContext`), Ổ Cứng Source & Nhánh `filmAsDrama`
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-03]`
 - **Phạm vi file:**
@@ -285,7 +285,7 @@
   - `SourceLibraryModal` hiển thị danh sách source đã quay (badge Role, Niche, Quality, Drama, hình khối, icon khóa xoay), hỗ trợ xóa source và chọn nhiều source để bấm **"Vào Bảng Dựng Block-Edit"**.
 
 ### `[UI-2A-03]` Bảng Block-Edit `4×4 → 7×7`, Khối Polyomino 5–6 Ô & Bảng Log Kề Cạnh
-- **Trạng thái:** `[ ]`
+- **Trạng thái:** `[x]`
 - **Ưu tiên:** P0
 - **Phụ thuộc:** `[GAMEPLAY-2A-04]`
 - **Phạm vi file:**
@@ -295,5 +295,110 @@
   - Hiển thị rõ hình khối Polyomino 5–6 ô trong khay dưới, hiển thị biểu tượng khóa xoay `🔒` và vô hiệu hóa nút Xoay 90° với khối `lockedRotation: true`.
   - Hiển thị trực quan danh sách `adjacencyLogs` (xanh cho combo cộng điểm/Viral, đỏ cho phạt đặt Booking sát Hook) ngay dưới bảng dựng khi xếp gạch.
 
-> **Ghi chú Sprint 2B (3D):** Sau khi Sprint 2A vượt qua cổng QA & cân bằng, **Sprint 2B** sẽ triển khai phòng 3D tương tác (tách riêng trong `src/ui/3d/`), kết nối trực tiếp vào `FilmingContext` đã có sẵn từ Sprint 2A.
+---
+
+# Sprint 2B Task Breakdown — 4 Buổi/Ngày T1 + Phiên Quay Gộp + Nhà 3D 3 Phòng & Tủ Đồ 360°
+
+> **Nền tảng đã hoàn thành bởi Lead Architect:** Cài `three` + `@types/three`, cấu hình `manualChunks` (`three` & `react-vendor`), cập nhật `src/types/` (`wardrobe3d.ts`, `TimeSlot`, `DailyCounters`, `DayMilestone`, `FilmingSessionConfig`), cập nhật `migrateRunState`, và tạo khung `src/ui/scene3d/assetManifest.ts` + `modelNormalizer.ts`.
+
+---
+
+## Nhóm 1: `[GAMEPLAY-2B]` — 4 Buổi/Ngày, Cân Bằng, Phiên Quay Gộp & Kho Tủ Đồ (`src/core/`)
+
+### `[GAMEPLAY-2B-01]` Hệ 4 Buổi/Ngày (`TimeSlot`), Chống Spam (`DailyCounters`) & Mốc 28 Ngày
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `src/types/*` (đã có sẵn)
+- **Phạm vi file:**
+  - `src/core/config.ts` (nâng `maxSourceStorage: 16`, thêm hằng số giới hạn chống spam ngày & cấu hình 4 buổi)
+  - `src/core/engine/dayCycle.ts` (tiến buổi `morning → noon → afternoon → night`, reset `dailyCounters` khi ngủ qua ngày, hàm `getMonthMilestones(state)`)
+  - `src/core/engine/lifeSim.ts` (ràng buộc `sideGigsToday <= 1`, `quickSnacksToday <= 2`, thêm hành động `TIDY_ROOM` 1 lần/ngày)
+  - `src/core/engine/createRun.ts` (khởi tạo `schemaVersion: 3`, `timeSlot: 'morning'`, `timeSlotIndex: 0`, `dailyCounters`, `wardrobeAndDecor`)
+- **Acceptance Criteria:**
+  - Mọi hành động chính tiến đúng `timeSlotIndex`; hết 4 buổi tự động báo/yêu cầu `SLEEP_NEXT_DAY`.
+  - `SIDE_GIG`, ăn vặt nhanh và `TIDY_ROOM` trả mã lỗi `DAILY_LIMIT_REACHED` khi vượt giới hạn ngày.
+  - `getMonthMilestones(state)` trả đầy đủ mốc ngày đóng tiền nhà (Ngày 28), hạn chót Booking đang nhận, và sự kiện tháng.
+
+### `[GAMEPLAY-2B-02]` Phiên Quay Gộp Nhiều Source (`Batch Filming Session`) & Ổ Cứng 16 Ô
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2B-01]`
+- **Phạm vi file:**
+  - `src/core/data/filmingSessions.ts` *(mới: cấu hình 5 bối cảnh `FilmingSessionConfig`)*
+  - `src/core/engine/sourceLibrary.ts` (cài `START_FILMING_BATCH`, `RECORD_BATCH_TAKE`, `FINISH_FILMING_BATCH`, nâng trần ổ cứng 16 ô)
+  - `src/core/engine/turnResolver.ts` (nối 3 action batch + kiểm tra Burnout/Health sau mỗi take)
+- **Acceptance Criteria:**
+  - Trả 1 lần chi phí khởi động khi `START_FILMING_BATCH`; quay liên tiếp tối đa `maxTakes` (Ngoại cảnh 3 take, PC/Bếp/Studio 2–3 take, Sofa 2 take).
+  - Hỗ trợ `FINISH_FILMING_BATCH` dừng sớm bất cứ lúc nào mà vẫn giữ trọn các Source đã quay vào `sourceLibrary` (tối đa 16 ô).
+
+### `[GAMEPLAY-2B-03]` Dữ Liệu & Logic Tủ Đồ / Trang Trí 3 Phòng (`WardrobeAndDecorState`)
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2B-01]`
+- **Phạm vi file:**
+  - `src/core/data/cosmetics.ts` *(mới: danh mục `CatalogItem` cho tóc, mặt, trang phục, phụ kiện, nội thất 3 phòng)*
+  - `src/core/data/catalog.ts` (gắn `filmingSessions` và `cosmeticCatalog` vào `GAME_CATALOG`)
+  - `src/core/engine/wardrobeSystem.ts` *(mới: `BUY_COSMETIC_ITEM`, `UPDATE_CHARACTER_LOOK`, `UPDATE_ROOM_DECOR`, `SWITCH_ROOM`, `SET_AVATAR_SNAPSHOT`)*
+  - `src/core/index.ts` (export `getMonthMilestones`, `FILMING_SESSIONS`, `COSMETIC_CATALOG`)
+- **Acceptance Criteria:**
+  - Mua vật phẩm kiểm tra đủ tiền và điều kiện `legacyRequiredId` (nếu có); không cho trang bị vật phẩm chưa sở hữu (`COSMETIC_NOT_OWNED`).
+  - Unit test mới (`src/core/engine/__tests__/sprint2b.test.ts`) phủ đủ 4 buổi, chống spam, batch filming 16 ô, tủ đồ & di trú Save `v1/v2 → v3`.
+
+---
+
+## Nhóm 2: `[UI-2B]` — Giao Diện Ngang Mobile/PC, 4 Buổi & Nhà 3D 3 Phòng (`src/ui/`)
+
+> **Chia 2 Lượt rõ ràng để kiểm soát độ phức tạp và dễ nghiệm thu:**
+
+### Lượt 3.1 — Bố Cục Ngang (Landscape), HUD 4 Buổi, Thanh Mốc 28 Ngày & Phiên Quay Gộp
+
+#### `[UI-2B-01]` Màn Hình Ngang Mobile/PC + HUD 4 Buổi + Thanh Mốc 28 Ngày
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2B-01]`
+- **Phạm vi file:**
+  - `src/ui/App.tsx` (mở rộng khung responsive hỗ trợ Landscape Mobile + Desktop rộng thay vì khóa cứng `max-w-[430px]`)
+  - `src/ui/components/StatusHud.tsx` (hiển thị 4 buổi Sáng/Trưa/Chiều/Tối, Avatar từ `wardrobeAndDecor.avatarDataUrl`, thanh 28 ngày kèm chấm mốc `DayMilestone`)
+  - `src/ui/screens/RunDashboardScreen.tsx` (bố cục 2 cột thoáng cho Landscape: sân khấu trung tâm + cột điều khiển gọn; nút Dọn phòng `TIDY_ROOM`)
+- **Acceptance Criteria:**
+  - Hiển thị đẹp, không tràn trên cả Landscape Mobile (`844×390`), Tablet và Desktop (`1280×720`), vẫn dùng được trên màn dọc.
+  - Thanh mốc 28 ngày hiển thị rõ ngày đóng tiền nhà, hạn chót Booking và sự kiện tháng.
+
+#### `[UI-2B-02]` UI Phiên Quay Gộp (`Batch Filming`) & Ổ Cứng 16 Ô
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2B-02]`
+- **Phạm vi file:**
+  - `src/ui/components/SourceFilmingModal.tsx` (chuyển luồng sang `START_FILMING_BATCH` → lặp `RECORD_BATCH_TAKE` hiển thị `Take X/3` + nút **"Dừng & Lưu Sớm"** `FINISH_FILMING_BATCH`)
+  - `src/ui/components/SourceLibraryModal.tsx` (cập nhật hiển thị dung lượng `X/16 ô`)
+- **Acceptance Criteria:**
+  - Người chơi trả phí khởi động 1 lần, quay liên tiếp 2–3 take trong 1 phiên hoặc bấm dừng sớm giữ trọn source đã quay.
+
+---
+
+### Lượt 3.2 — Nhà 3D 3 Phòng (Hướng A) + Tủ Đồ 360° & Chụp Avatar
+
+#### `[UI-2B-03]` Sân Khấu Nhà 3D 3 Phòng (Three.js Thuần — Hướng A)
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P0
+- **Phụ thuộc:** `[GAMEPLAY-2B-03]`, `[UI-2B-01]`, `src/ui/scene3d/assetManifest.ts`, `src/ui/scene3d/modelNormalizer.ts`
+- **Phạm vi file:**
+  - `src/ui/scene3d/proceduralBuilders.ts` *(mới: dựng hình khối Three.js Low-Poly ấm áp cho nhân vật & 17 món nội thất/decor trong manifest)*
+  - `src/ui/scene3d/Room3DScene.tsx` *(mới: canvas Three.js cho 3 phòng `studio` / `living` / `kitchen`, ánh sáng thay đổi theo `TimeSlot`, raycasting nhấn trực tiếp vào đồ vật để mở hành động tương ứng, tự động `dispose()` sạch GPU memory khi unmount)*
+  - `src/ui/components/DollhouseStage.tsx` (tích hợp tab chuyển 3 phòng 3D + fallback an toàn nếu WebGL không khả dụng)
+- **Acceptance Criteria:**
+  - Chuyển đổi mượt giữa 3 phòng (`studio`, `living`, `kitchen`), mọi vật thể đi qua `normalizeModelToSlot` bám sàn `y = 0` không lơ lửng hay xuyên tường.
+  - Ánh sáng phòng thay đổi trực quan theo 4 buổi (`morning`/`noon`/`afternoon`/`night`).
+
+#### `[UI-2B-04]` Tủ Đồ 360° (3D Wardrobe), Cửa Hàng Decor & Chụp Chân Dung Avatar
+- **Trạng thái:** `[ ]`
+- **Ưu tiên:** P1
+- **Phụ thuộc:** `[UI-2B-03]`
+- **Phạm vi file:**
+  - `src/ui/scene3d/Wardrobe3DModal.tsx` *(mới: sân khấu 3D xoay nhân vật 360° bằng kéo tay/chuột, bảng tùy biến 10 thuộc tính `CharacterLook`, mua đồ `BUY_COSMETIC_ITEM`, và nút chụp chân dung lưu `SET_AVATAR_SNAPSHOT`)*
+  - `src/ui/components/RoomDecorModal.tsx` *(mới: đổi màu tường/sàn và cắm đồ nội thất/decor đã mua vào các slot trong 3 phòng qua `UPDATE_ROOM_DECOR`)*
+- **Acceptance Criteria:**
+  - Xoay nhân vật 360° mượt trên cả cảm ứng điện thoại và chuột PC; thay tóc/mặt/áo/phụ kiện cập nhật tức thời trên model 3D.
+  - Bấm "Lưu & Chụp Avatar" xuất ảnh PNG data URL và hiển thị ngay trên `StatusHud`.
+
 

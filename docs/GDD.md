@@ -197,12 +197,45 @@ Sprint 2A nâng cấp chiều sâu Life Sim & Block-Edit từ nền tảng Sprin
 
 ---
 
-## 8. Roadmap Tiếp Theo (Sprint 2B & Sprint 3)
+## 8. Thiết Kế Sprint 2B (4 Buổi/Ngày T1 + Phiên Quay Gộp + Nhà 3D 3 Phòng & Tủ Đồ 360°)
 
-- **Sprint 2B (Không gian 3D & Đời sống Trực quan):**
-  - Nâng cấp góc nhìn Dollhouse/Studio sang mô hình 3D tương tác (nhấn vào từng khu vực `pc_desk`, `kitchen`, `sofa`, `studio_tripod` để kích hoạt hành động tương ứng).
-  - Mùa vụ 12 tháng thật, Cạn Ý Tưởng (Creative Block) và chuỗi xử lý khủng hoảng Drama.
+Sprint 2B hoàn thiện cảm giác sống thật trong căn nhà Creator trên **màn hình ngang Mobile & PC (Landscape-first)**, đồng thời cân bằng lại nhịp thời gian và giảm lặp thao tác khi đi quay:
+
+### 8.1. Hệ 4 Buổi/Ngày (T1), Chống Spam & Mốc 28 Ngày
+- **4 Buổi trong ngày (`TimeSlot`):** `morning` (Sáng · `0`) → `noon` (Trưa · `1`) → `afternoon` (Chiều · `2`) → `night` (Tối · `3`).
+  - Mỗi hành động chính tiêu tốn `1–2` buổi (chạm sang Tối muộn/quá 4 buổi sẽ nhắc đi ngủ `SLEEP_NEXT_DAY` sang Sáng ngày hôm sau).
+  - Ánh sáng trong Nhà 3D biến đổi theo buổi (`morning` nắng ấm → `noon` sáng gắt → `afternoon` hoàng hôn cam → `night` đèn phòng & đèn Neon).
+- **Bộ đếm Chống Spam trong ngày (`DailyCounters`):**
+  - `sideGigsToday`: tối đa `1` lần làm thêm Part-time/ngày (chống cày tiền vô hạn).
+  - `quickSnacksToday`: tối đa `2` bữa ăn vặt/ngày (tránh spam hồi stamina liên tục bằng mì gói).
+  - `roomTidiedToday`: hành động **Dọn phòng (`TIDY_ROOM`)** tối đa `1` lần/ngày (giảm nhẹ Stress & giữ phòng sạch đẹp).
+- **Mốc trên thanh 28 ngày (`DayMilestone`):** Hiển thị trực quan trên thanh tiến trình tháng: ngày đóng tiền nhà (`rent_due`, Ngày 28), hạn chót Booking đang nhận (`booking_deadline`), và mốc sự kiện tháng (`monthly_event`).
+
+### 8.2. Phiên Quay Gộp (Batch Filming Session) & Ổ Cứng 16 Ô
+- **Nâng trần Ổ cứng `sourceLibrary`:** Từ 12 lên **16 ô** để thoải mái tích trữ source từ các phiên quay gộp.
+- **Phiên Quay Gộp (`FilmingSessionConfig`):**
+  - Trả **1 lần chi phí khởi động** (phí di chuyển / chuẩn bị vật tư + `startupStaminaCost`) và quay liên tiếp nhiều take trong cùng 1 phiên:
+    - **Ngoại cảnh (`outdoor_trip`):** Tối đa **3 Source / chuyến**.
+    - **PC Gaming / Bếp Ăn uống / Studio Tripod:** **2–3 Source / phiên**.
+    - **Sofa Chill / Podcast:** **2 Source / phiên**.
+  - Cho phép **dừng sớm giữa các take (`allowEarlyStop: true`)** khi đã hài lòng, hết thể lực hoặc đầy ổ cứng — toàn bộ source đã quay vẫn được giữ nguyên.
+
+### 8.3. Nhà 3D 3 Phòng (Hướng A) + Tủ Đồ 360° + Màn Hình Ngang
+- **Phong cách Hướng A (Warm Stylized Low-Poly 3D):** Dùng Three.js thuần bọc trong React component/hook (`src/ui/scene3d/`), ánh sáng ấm áp, hỗ trợ hình khối Three.js tự code fallback 100% và sẵn slot `.glb` để cắm model 3D bất cứ lúc nào.
+- **3 Phòng chuyển đổi mượt (`RoomId`):**
+  1. **Studio (`studio`):** Bàn PC dựng phim, Chân máy + Đèn Ring, Đèn Neon.
+  2. **Phòng khách / Nghỉ (`living`):** Sofa, Giường ngủ, Cây xanh, Kệ sách & Nút Bạc.
+  3. **Bếp (`kitchen`):** Quầy bếp Mukbang/Nấu ăn, Tủ lạnh đồ ăn.
+- **Tủ Đồ 360° (`CharacterLook` & `WardrobeAndDecorState`):**
+  - Tùy biến 10 thuộc tính nhân vật (`skinColor`, `hairId/hairColor`, `eyebrowId`, `eyeId`, `noseId`, `mouthId`, `outfitId/outfitColor`, `accessoryId`), xoay camera 360° mượt mà, mua thêm đồ/nội thất từ `CatalogItem` (một số vật phẩm cao cấp mở khóa theo `legacyRequiredId`).
+  - Hỗ trợ **chụp ảnh chân dung 3D (`avatarDataUrl`)** làm Avatar hiển thị trực tiếp trên HUD.
+
+---
+
+## 9. Roadmap Tiếp Theo (Sprint 3)
+
 - **Sprint 3 (Ekip, Đế chế & Roguelite Nâng cao):**
   - Thuê **Ekip** (Editor, Quay phim, Quản lý Booking) kèm gánh nặng lương cứng hàng tháng.
   - **Kinh doanh Thương hiệu riêng** theo ngành & **Kỷ vật Di Sản (Relics)** + Chế độ Thử thách.
+
 

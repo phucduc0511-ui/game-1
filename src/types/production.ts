@@ -100,6 +100,39 @@ export interface FilmSourceInput {
   readonly incidentStressDelta?: number;
 }
 
+/**
+ * Sprint 2B Batch Filming Session configuration per context:
+ * Pay startup cost once, capture up to `maxTakes` sources (2-3 per session), and allow early stop.
+ */
+export interface FilmingSessionConfig {
+  readonly context: FilmingContext;
+  /** Maximum takes per batch (outdoor_trip: 3; pc_desk/kitchen/studio_tripod: 2-3; sofa: 2) */
+  readonly maxTakes: number;
+  /** One-time startup cash cost (e.g. travel/setup fee) paid when launching the batch */
+  readonly startupCost: number;
+  /** One-time startup stamina cost */
+  readonly startupStaminaCost: number;
+  /** Incremental stamina cost per take inside the session */
+  readonly staminaCostPerTake: number;
+  /** Incremental hunger cost per take inside the session */
+  readonly hungerCostPerTake: number;
+  /** Number of time slots consumed by launching the session (e.g. 1-2 slots; outdoor_trip may span 1-2 days) */
+  readonly timeSlotsCost: number;
+  readonly allowEarlyStop: boolean;
+}
+
+export interface ActiveFilmingBatchSession {
+  readonly sessionId: string;
+  readonly context: FilmingContext;
+  readonly niche: NicheId;
+  readonly supplyTier: SupplyTier;
+  readonly maxTakes: number;
+  readonly completedTakes: number;
+  readonly capturedSources: ReadonlyArray<VideoSource>;
+  readonly startupPaid: boolean;
+  readonly allowEarlyStop: boolean;
+}
+
 export interface EditFromSourcesInput {
   readonly platform: PlatformId;
   readonly primaryNiche: NicheId;

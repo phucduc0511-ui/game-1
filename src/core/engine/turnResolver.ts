@@ -1050,6 +1050,20 @@ export function dispatchAction(state: RunState, action: GameAction): ActionResul
       return performEatMeal(state, action.payload.mealId);
     case 'SLEEP_NEXT_DAY':
       return sleepNextDay(state);
+    case 'START_FILMING_BATCH':
+    case 'RECORD_BATCH_TAKE':
+    case 'FINISH_FILMING_BATCH':
+    case 'TIDY_ROOM':
+    case 'BUY_COSMETIC_ITEM':
+    case 'UPDATE_CHARACTER_LOOK':
+    case 'UPDATE_ROOM_DECOR':
+    case 'SWITCH_ROOM':
+    case 'SET_AVATAR_SNAPSHOT':
+      return failResult(
+        state,
+        'NOT_IMPLEMENTED',
+        `Hành động Sprint 2B "${action.type}" đang chờ [GAMEPLAY-2B] triển khai.`,
+      );
     case 'TAKE_COURSE': {
       const res = performTakeCourse(state, action.payload.courseId, handleEndMonth);
       if (res.ok && !res.state.isEnded) {
